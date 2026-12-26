@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "GBF 领航员 · Navigator",
   "short_name": "GBF领航员",
-  "version": "1.5.0",
-  "description": "专为 GBF Accelerator Browser 打造的伴侣插件：中文Wiki自动活动分类同步、图文配队+武器盘+召唤盘(2025-2026时效)、自动探索突破助手、背包+仓库+FFJ/JGJ/黑钢自动读取、属性联动材料缺口、2行迷你条。",
+  "version": "1.6.0",
+  "description": "专为 GBF Accelerator Browser 打造的伴侣插件：灰机中文Wiki当期活动与精确剩余时长、攻略站同款图文配队(主角立绘/技能/主手+3×3武器盘/召唤盘)、灰机中文全称、背包+仓库+FFJ/JGJ/黑钢读取、2行迷你条。",
   "icons": {
     "16": "assets/icon-16.png",
     "48": "assets/icon-48.png",
@@ -22,7 +22,6 @@
     "*://steam.granbluefantasy.com/*",
     "*://localhost/*",
     "http://127.0.0.1/*",
-    "https://gbf.wiki/*",
     "https://gbf.huijiwiki.com/*",
     "https://ariel-popcorn.github.io/*"
   ],
@@ -55,7 +54,6 @@
     },
     {
       "matches": [
-        "https://gbf.wiki/*",
         "https://gbf.huijiwiki.com/*"
       ],
       "js": [
@@ -73,6 +71,8 @@
         "assets/*",
         "assets/fonts/*",
         "assets/icons/*",
+        "assets/mc/*",
+        "assets/mc/jobs/*",
         "assets/chars/*",
         "assets/weapons/*",
         "assets/ui_zh/*"

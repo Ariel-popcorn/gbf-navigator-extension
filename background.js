@@ -1,7 +1,7 @@
-// GBF 领航员 · Background Service Worker (MV3 v1.5.0)
-// 1. 已彻底移除：未确认副本检测 & 水滴检测
-// 2. 启动时 + 每 3 小时自动尝试同步中文灰机 Wiki 活动时间表 + 游戏主页实时横幅（零手动操作！）
-// 3. 稀有资源（FFJ/JGJ/黑钢/玉髓/青纸/沙漏/金月/黑钢碎）同步完成后默认补 0，绝不卡在 --
+// GBF 领航员 · Background Service Worker (MV3 v1.6.0)
+// 1. 彻底清除旧版英文 gbf.wiki 残留活动与已过期/未开始活动，仅保留灰机中文 Wiki 当前进行中活动 + 精确剩余时长
+// 2. 已按要求彻底移除：水滴检测 / 未确认副本 / 攒井计数（太郎已有）
+// 3. 稀有资源（FFJ/JGJ/黑钢/玉髓/青纸/沙漏/金月/黑钢碎）仅在真实抓到道具数据时更新
 
 const DEFAULT_SETTINGS = {
   panelVisible: false,
@@ -46,7 +46,6 @@ const DEFAULT_LIVE_STATE = {
   hasLiveGameData: false,
   playerRank: 0,
   crystals: 0,
-  sparkDraws: 0,
   blhxfyDetected: false,
   contentInjectedUrl: '',
   lastBadgeAppliedCount: 0,
@@ -117,21 +116,70 @@ function getJstDayKey(now = new Date()) {
 
 function classifyZhEvent(title) {
   if (/神灭|神滅/i.test(title)) return '神灭战';
-  if (/古战场|古戦場|团战|Unite/i.test(title)) return '古战场';
+  if (/古战场|古戦場|团战/i.test(title)) return '古战场';
   if (/四象/i.test(title)) return '四象降临';
-  if (/公会战|勇武|Dread/i.test(title)) return '公会战';
+  if (/公会战|勇武|公会/i.test(title)) return '公会战';
   if (/复刻|復刻/i.test(title)) return '复刻活动';
-  if (/击灭|撃滅|讨灭|討滅|Exo/i.test(title)) return '刷取活动';
+  if (/击灭|撃滅|讨灭|討滅/i.test(title)) return '刷取活动';
   if (/转世|沙盒|外传|外伝/i.test(title)) return '转世沙盒';
-  if (/任务|训练|特别训练|Skyscope/i.test(title)) return '任务活动';
-  if (/减半|半额|转盘|庆典|周年|免费/i.test(title)) return '减半庆典';
+  if (/任务|训练|特别训练|天空/i.test(title)) return '任务活动';
+  if (/减半|半额|转盘|庆典|周年|免费|登录/i.test(title)) return '减半庆典';
   return '剧情活动';
+}
+
+function parseDatePoint(str, defaultYear, isEnd) {
+  const m = String(str || '').match(/(?:(20\d{2})[年/.-])?(\d{1,2})[月/.-](\d{1,2})日?(?:\s*(\d{1,2}):(\d{2}))?/);
+  if (!m) return null;
+  const y = m[1] ? Number(m[1]) : defaultYear;
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  const hh = m[4] != null ? Number(m[4]) : (isEnd ? 23 : 0);
+  const mi = m[5] != null ? Number(m[5]) : (isEnd ? 59 : 0);
+  return { y, mo, d, ms: Date.UTC(y, mo - 1, d, hh - 9, mi, 0), hasYear: Boolean(m[1]) };
+}
+
+function parseScheduleRange(rawText) {
+  const rx = /((?:20\d{2}[年/.-])?\d{1,2}[月/.-]\d{1,2}日?(?:\s*\d{1,2}:\d{2})?)\s*[~～\-—至]\s*((?:20\d{2}[年/.-])?\d{1,2}[月/.-]\d{1,2}日?(?:\s*\d{1,2}:\d{2})?)/;
+  const m = String(rawText || '').match(rx);
+  if (!m) return null;
+  const curYear = new Date().getUTCFullYear();
+  const p1 = parseDatePoint(m[1], curYear, false);
+  const p2 = parseDatePoint(m[2], p1 ? p1.y : curYear, true);
+  if (!p1 || !p2) return null;
+  let startMs = p1.ms;
+  let endMs = p2.ms;
+  if (endMs < startMs && !p2.hasYear) {
+    endMs = Date.UTC(p1.y + 1, p2.mo - 1, p2.d, 14, 59, 0);
+  }
+  return { startMs, endMs, schedule: `${m[1].trim()} ~ ${m[2].trim()}` };
+}
+
+// 严格过滤活动：仅保留灰机中文 Wiki 且当前正在进行中（startMs <= now <= endMs）
+function sanitizeWikiEvents(list) {
+  const now = Date.now();
+  return (Array.isArray(list) ? list : []).filter(ev => {
+    if (!ev || ev.sourceSite !== '灰机中文 Wiki') return false;
+    if (!/[\u4e00-\u9fa5]/.test(ev.name || '')) return false;
+    if (!ev.endMs || ev.endMs < now) return false;
+    if (ev.startMs && ev.startMs > now) return false;
+    return true;
+  }).slice(0, 6);
+}
+
+function sanitizeLiveEvents(list) {
+  const now = Date.now();
+  return (Array.isArray(list) ? list : []).filter(ev => {
+    if (!ev || !ev.name) return false;
+    if (ev.endMs && ev.endMs < now) return false;
+    return true;
+  }).slice(0, 6);
 }
 
 async function ensureInitialized() {
   const res = await chrome.storage.local.get(['gbfNavSettings', 'gbfNavState']);
   const settings = { ...DEFAULT_SETTINGS, ...(res.gbfNavSettings || {}) };
   let state = { ...DEFAULT_LIVE_STATE, ...(res.gbfNavState || {}) };
+  delete state.sparkDraws;
 
   const mergedTasks = {};
   for (const [k, def] of Object.entries(DEFAULT_LIVE_STATE.tasks)) {
@@ -139,9 +187,15 @@ async function ensureInitialized() {
   }
   state.tasks = mergedTasks;
   if (!Array.isArray(state.dailyRaids)) state.dailyRaids = structuredClone(DEFAULT_LIVE_STATE.dailyRaids);
-  if (!Array.isArray(state.liveEvents)) state.liveEvents = [];
-  if (!Array.isArray(state.wikiEvents)) state.wikiEvents = [];
+
+  // 自动彻底清理旧版英文 gbf.wiki 残留活动 & 已过期/未开始活动！
+  state.wikiEvents = sanitizeWikiEvents(state.wikiEvents);
+  state.liveEvents = sanitizeLiveEvents(state.liveEvents);
   state.wikiEventsMeta = { syncedAt: '', source: '', autoError: '', ...(state.wikiEventsMeta || {}) };
+  if (state.wikiEvents.length === 0 && state.wikiEventsMeta.source && !state.wikiEventsMeta.source.includes('huijiwiki')) {
+    state.wikiEventsMeta = { syncedAt: '', source: '', autoError: '' };
+  }
+
   state.rareStock = { ...DEFAULT_LIVE_STATE.rareStock, ...(state.rareStock || {}) };
   state.inventory = {
     ...DEFAULT_LIVE_STATE.inventory,
@@ -208,13 +262,13 @@ async function navigateGameTab(hashRoute) {
   return { ok: false, reason: '未检测到打开的 GBF 游戏窗口' };
 }
 
-// 自动尝试同步中文灰机 Wiki 活动表（启动时 & 每 3 小时自动执行）
+// 自动尝试同步灰机中文 Wiki（仅收录中文名 + 当前正在进行中的活动！）
 async function autoSyncChineseWikiEvents() {
   try {
     const resp = await fetch('https://gbf.huijiwiki.com/wiki/%E9%A6%96%E9%A1%B5', { credentials: 'include', cache: 'no-store' });
     if (!resp.ok) {
       await updateLiveState(s => {
-        s.wikiEventsMeta.autoError = '灰机 Wiki 触发盾墙（打开一次灰机首页即可自动写入）';
+        s.wikiEventsMeta.autoError = '灰机 Wiki 触发盾墙：点右侧「灰机Wiki↗」打开一次首页即自动同步当期中文活动';
         return s;
       });
       return { ok: false, blocked: true };
@@ -222,31 +276,36 @@ async function autoSyncChineseWikiEvents() {
     const html = await resp.text();
     if (/请稍候|Just a moment|cf-browser-verification/i.test(html)) {
       await updateLiveState(s => {
-        s.wikiEventsMeta.autoError = '灰机 Wiki 需浏览器过一次人机校验（点右上角打开首页即自动同步）';
+        s.wikiEventsMeta.autoError = '灰机 Wiki 需浏览器过一次人机校验：点右侧「灰机Wiki↗」打开一次首页即自动同步';
         return s;
       });
       return { ok: false, blocked: true };
     }
+    const now = Date.now();
     const events = [];
     const seen = new Set();
     const rowRx = /<(?:tr|li)[^>]*>([\s\S]*?)<\/(?:tr|li)>/gi;
     let m;
     while ((m = rowRx.exec(html))) {
       const seg = m[1];
-      const dt = seg.match(/(?:20\d{2}[年/.-])?\d{1,2}[月/.-]\d{1,2}日?[^<]{0,12}[~～\-—至][^<]{0,16}\d{1,2}[月/.-]\d{1,2}日?/);
       const a = seg.match(/<a[^>]+href="(\/wiki\/[^"]+)"[^>]*>([^<]{2,40})<\/a>/i);
-      if (!dt || !a) continue;
+      if (!a) continue;
       const name = a[2].replace(/&amp;/g, '&').trim();
-      if (seen.has(name)) continue;
+      if (!/[\u4e00-\u9fa5]/.test(name) || seen.has(name)) continue;
+      const plain = seg.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+      const range = parseScheduleRange(plain);
+      if (!range || now < range.startMs || now > range.endMs) continue;
       seen.add(name);
       events.push({
         name,
         kind: classifyZhEvent(name),
-        schedule: dt[0].replace(/<[^>]+>/g, '').trim(),
+        startMs: range.startMs,
+        endMs: range.endMs,
+        schedule: range.schedule,
         sourceSite: '灰机中文 Wiki',
         url: 'https://gbf.huijiwiki.com' + a[1]
       });
-      if (events.length >= 10) break;
+      if (events.length >= 6) break;
     }
     if (events.length > 0) {
       const nowStr = new Date().toLocaleString('zh-CN', { hour12: false }).slice(0, 16);
@@ -275,7 +334,7 @@ async function openOrFocusPanel() {
   const win = await chrome.windows.create({
     url: chrome.runtime.getURL('panel/panel.html'),
     type: 'popup',
-    width: isMini ? 326 : 432,
+    width: isMini ? 326 : 444,
     height: isMini ? 114 : 760,
     focused: true
   });
@@ -294,7 +353,7 @@ async function setMiniMode(mini, targetWindowId, chromeW = 16, chromeH = 38) {
     try {
       await chrome.windows.update(
         winId,
-        mini ? { width: 310 + safeW, height: 74 + safeH } : { width: 416 + safeW, height: 720 + safeH }
+        mini ? { width: 310 + safeW, height: 74 + safeH } : { width: 428 + safeW, height: 720 + safeH }
       );
     } catch {}
   }
@@ -421,7 +480,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
     if (msg.type === 'SAVE_WIKI_EVENTS') {
       const state = await updateLiveState(s => {
-        s.wikiEvents = Array.isArray(msg.events) ? msg.events : [];
+        s.wikiEvents = sanitizeWikiEvents(msg.events);
         s.wikiEventsMeta = { syncedAt: msg.syncedAt || '', source: msg.source || '灰机中文 Wiki', autoError: '' };
         return s;
       });
@@ -490,7 +549,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         if (typeof p.textTranslatedCount === 'number' && p.textTranslatedCount > 0) s.lastTextTranslatedCount = p.textTranslatedCount;
         if (p.syncProgress) s.syncProgress = p.syncProgress;
         if (typeof p.playerRank === 'number' && p.playerRank > 0) { s.playerRank = p.playerRank; s.hasLiveGameData = true; }
-        if (typeof p.crystals === 'number') { s.crystals = p.crystals; s.sparkDraws = Math.floor(p.crystals / 300); s.hasLiveGameData = true; }
+        if (typeof p.crystals === 'number') { s.crystals = p.crystals; s.hasLiveGameData = true; }
         if (typeof p.sandboxAap === 'number') {
           s.sandboxAap = p.sandboxAap;
           s.hasLiveGameData = true;
@@ -508,7 +567,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           s.hasLiveGameData = true;
           const byRoute = new Map((s.liveEvents || []).map(e => [e.route, e]));
           for (const ev of p.liveEvents) byRoute.set(ev.route, ev);
-          s.liveEvents = Array.from(byRoute.values()).slice(0, 10);
+          s.liveEvents = sanitizeLiveEvents(Array.from(byRoute.values()));
         }
         if (p.coopCompleted === true && s.tasks.coop_daily) { s.tasks.coop_daily.done = true; s.hasLiveGameData = true; }
         if (p.gachaContext) s.gachaContext = { ...s.gachaContext, ...p.gachaContext };
@@ -542,16 +601,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           }
           s.inventory.lastSummonSyncAt = Date.now();
         }
-        if (p.rareSyncCompleted || (Array.isArray(p.capturedMaterials) && p.capturedMaterials.length > 0)) {
+        if (Array.isArray(p.capturedMaterials) && p.capturedMaterials.length > 0) {
           s.hasLiveGameData = true;
           if (!s.rareStock.synced) {
-            // 首次同步完道具表后，把未查到的稀有素材诚实置为 0 而非 --
             for (const rule of RARE_RULES) {
               if (s.rareStock[rule.key] == null) s.rareStock[rule.key] = 0;
             }
             s.rareStock.synced = true;
           }
-          for (const m of (p.capturedMaterials || [])) {
+          for (const m of p.capturedMaterials) {
             s.inventory.materials[m.id] = { ...m, live: true };
             const mappedKey = MATERIAL_ID_MAP[m.id];
             if (mappedKey) s.materialInventory[mappedKey] = m.num;

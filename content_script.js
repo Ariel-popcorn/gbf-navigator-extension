@@ -272,7 +272,6 @@
         <div class="body">
           <div style="display:flex;justify-content:space-between;color:#7af0b3;">
             <span>● ${liveState.gachaContext?.rate || '6% FLASH / 复刻池'}</span>
-            <span style="color:#e5c372;">攒井 ${liveState.sparkDraws || 246}/300</span>
           </div>
           ${items}
           <button id="openPanelBtn">展开完整评估 & 复制 Prompt</button>
@@ -490,6 +489,37 @@
     return '刷取活动';
   }
 
+  function parseDomRemainToEndMs(text) {
+    const t = String(text || '');
+    const now = Date.now();
+    let totalMs = 0;
+    const dm = t.match(/(?:あと|残り|还剩)\s*(\d+)\s*(?:日|天)/);
+    const hm = t.match(/(\d+)\s*(?:時間|小时)/);
+    const mm = t.match(/(\d+)\s*(?:分)/);
+    if (dm) totalMs += Number(dm[1]) * 86400000;
+    if (hm && /(?:あと|残り|还剩)/.test(t)) totalMs += Number(hm[1]) * 3600000;
+    if (mm && /(?:あと|残り|还剩)/.test(t)) totalMs += Number(mm[1]) * 60000;
+    return totalMs > 0 ? (now + totalMs) : 0;
+  }
+
+  function localizeDomBannerTitle(href, alt, kind) {
+    const clean = String(alt || '').replace(/(?:あと|残り)[^]*$/, '').trim();
+    if (/[\u4e00-\u9fa5]/.test(clean) && !/[\u3040-\u30ff]/.test(clean) && clean.length >= 2) return clean.slice(0, 28);
+    const map = [
+      [/godslayer|神滅/i, '神灭战（当期进行中）'],
+      [/teamraid|古戦場/i, '决战！星之古战场'],
+      [/advent|四象/i, '四象降临'],
+      [/teamforce|ドレッド/i, '公会战（勇武讨伐）'],
+      [/revival|復刻/i, '复刻剧情活动'],
+      [/treasureraid/i, '当期剧情战货活动'],
+      [/solotreasure|exo/i, '神灭/讨灭刷取活动'],
+      [/mission|skyscope/i, '当期限定任务活动'],
+      [/campaign|半額|ルーレット/i, '当期减半 / 庆典活动']
+    ];
+    for (const [rx, zh] of map) if (rx.test(`${href} ${clean}`)) return zh;
+    return `${kind}（游戏内进行中）`;
+  }
+
   function detectDomEvents() {
     const hash = location.hash || '';
     if (!/^#\/?(mypage|quest|top|$)/i.test(hash)) return [];
@@ -501,10 +531,14 @@
       seen.add(href);
       const img = el.querySelector('img');
       const alt = (img?.getAttribute('alt') || el.getAttribute('title') || el.textContent || '').replace(/\s+/g, ' ').trim();
-      const remainMatch = (el.textContent || '').match(/(?:あと|残り)\s*[^\s]+/);
+      const rawTxt = (el.textContent || '').replace(/\s+/g, ' ').trim();
       const kind = classifyDomEvent(href, alt);
-      const name = alt && alt.length > 1 ? alt.slice(0, 32) : `${kind}（游戏进行中）`;
-      found.push({ name, kind, route: href, remain: remainMatch ? remainMatch[0] : '进行中' });
+      found.push({
+        name: localizeDomBannerTitle(href, alt, kind),
+        kind,
+        route: href,
+        endMs: parseDomRemainToEndMs(`${alt} ${rawTxt}`)
+      });
     });
     return found;
   }

@@ -6,7 +6,27 @@
 
 (() => {
   const CAT = window.GBF_NAV_CATALOG;
-  const IDX = window.GBF_TEAMS_INDEX || { bosses: [], charDict: {}, bossCount: 0, setupCount: 0 };
+  const IDX = window.GBF_TEAMS_INDEX || { bosses: [], charDict: {}, weaponDict: {}, summonDict: {}, bossCount: 0, setupCount: 0 };
+
+  function resolveZhName(kind, id, fallbackName) {
+    if (kind === 'char' && id && IDX.charDict?.[id]?.zh) return IDX.charDict[id].zh;
+    if (kind === 'weapon' && id && IDX.weaponDict?.[id]) return IDX.weaponDict[id];
+    if (kind === 'summon' && id && IDX.summonDict?.[id]) return IDX.summonDict[id];
+    return fallbackName || id || '';
+  }
+
+  function formatEventRemain(endMs) {
+    if (!endMs) return { text: '进行中', urgent: false };
+    const diff = endMs - Date.now();
+    if (diff <= 0) return { text: '已结束', urgent: true, expired: true };
+    const totalMin = Math.floor(diff / 60000);
+    const days = Math.floor(totalMin / 1440);
+    const hours = Math.floor((totalMin % 1440) / 60);
+    const mins = totalMin % 60;
+    if (days > 0) return { text: `还剩 ${days}天 ${hours}小时`, urgent: days < 1 };
+    if (hours > 0) return { text: `还剩 ${hours}小时 ${mins}分`, urgent: true };
+    return { text: `还剩 ${Math.max(1, mins)}分钟`, urgent: true };
+  }
 
   let settings = {};
   let state = {};
@@ -132,25 +152,9 @@
     });
   }
 
-  // ── Tab 1: 今日看板（已移除水滴与未确认副本；中文灰机Wiki自动活动同步 + 简洁分类 + FFJ/JGJ/黑钢 + 每日自发副本）──
+  // ── Tab 1: 今日看板（已去重同步按钮、已移除攒井/水滴/未确认副本；仅展示中文灰机Wiki当前进行中活动与精确剩余时长）──
   function renderToday() {
     const st = getStats();
-    const sp = state.syncProgress || { running: false, step: '', pct: 0 };
-
-    const syncBarHtml = `
-      <div class="box accent-gold" style="padding:7px 10px;">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-          <span style="font-size:11px;color:${state.hasLiveGameData ? '#7af0b3' : '#ffd369'};">
-            ${state.hasLiveGameData ? '● 已同步游戏真实数据' : '○ 尚未同步游戏数据'}
-          </span>
-          <button id="runFullSyncBtn" class="btn btn-sm btn-gold" ${sp.running ? 'disabled' : ''}>
-            ${sp.running ? `自动读取中 ${sp.pct}%` : '⚡ 一键读取仓库 / FFJ·JGJ·黑钢 / 活动'}
-          </button>
-        </div>
-        ${sp.step ? `<div style="margin-top:5px;font-size:10.5px;color:var(--text-gold);">${esc(sp.step)}</div>
-          <div class="vbar"><div class="vbar-fill" style="width:${sp.pct || 0}%;background:#38c780;"></div></div>` : ''}
-      </div>
-    `;
 
     // 稀有素材实盘（FFJ / JGJ / 黑钢 / 玉髓 / 青纸 / 沙漏 / 金月 / 黑钢碎）
     const rs = state.rareStock || {};
@@ -165,7 +169,7 @@
       ['黑钢碎', rs.dama_crystal]
     ];
     const rareGridHtml = `
-      <div class="ribbon">稀有核心资源（自动读取 · 无需手填）</div>
+      <div class="ribbon">稀有核心资源（由「仓库」统一同步 · 无需手填）</div>
       <div class="rare-grid">
         ${rareItems.map(([lbl, v]) => `
           <div class="rare-cell">
@@ -176,42 +180,55 @@
       </div>
     `;
 
-    // 当期活动：优先展示中文灰机 Wiki 自动同步活动 + 游戏内横幅活动，统一简洁短标签（神灭战/古战场/复刻活动/刷取活动/任务活动）
-    const wikiEvs = Array.isArray(state.wikiEvents) ? state.wikiEvents : [];
-    const liveEvs = Array.isArray(state.liveEvents) ? state.liveEvents : [];
+    // 当期进行中活动：严格过滤为中文名 + 当前正在进行中（未过期、未提前显示未来活动），并显示精确剩余时长！
+    const now = Date.now();
+    const wikiEvs = (Array.isArray(state.wikiEvents) ? state.wikiEvents : []).filter(ev =>
+      ev && ev.sourceSite === '灰机中文 Wiki' && /[\u4e00-\u9fa5]/.test(ev.name || '') &&
+      ev.endMs && ev.endMs > now && (!ev.startMs || ev.startMs <= now)
+    );
+    const liveEvs = (Array.isArray(state.liveEvents) ? state.liveEvents : []).filter(ev =>
+      ev && ev.name && (!ev.endMs || ev.endMs > now)
+    );
     const kindColor = (k) => /神灭|古战|四象|公会|刷取/.test(k) ? '#ff9c9c' : /复刻|剧情/.test(k) ? '#8ed0ff' : '#e5c372';
 
-    const wikiEvHtml = wikiEvs.map(ev => `
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:5px 0;border-bottom:1px solid rgba(43,61,87,0.45);">
-        <div style="min-width:0;flex:1;">
-          <strong style="color:${kindColor(ev.kind)};">[${esc(ev.kind)}]</strong>
-          <a href="${esc(ev.url)}" target="_blank" rel="noopener">${esc(ev.name)} ↗</a>
-          <div style="font-size:10px;color:var(--text-muted);">${esc(ev.schedule)} ｜ 灰机中文Wiki</div>
+    const wikiEvHtml = wikiEvs.map(ev => {
+      const rem = formatEventRemain(ev.endMs);
+      return `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:5px 0;border-bottom:1px solid rgba(43,61,87,0.45);">
+          <div style="min-width:0;flex:1;">
+            <strong style="color:${kindColor(ev.kind)};">[${esc(ev.kind)}]</strong>
+            <a href="${esc(ev.url)}" target="_blank" rel="noopener">${esc(ev.name)} ↗</a>
+            <div style="font-size:10px;color:var(--text-muted);">${esc(ev.schedule)} ｜ 灰机中文Wiki</div>
+          </div>
+          <span class="ev-remain-pill ${rem.urgent ? 'urgent' : ''}">${esc(rem.text)}</span>
         </div>
-      </div>
-    `).join('');
+      `;
+    }).join('');
 
-    const gameEvHtml = liveEvs.map(ev => `
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:5px 0;border-bottom:1px solid rgba(43,61,87,0.45);">
-        <div style="min-width:0;flex:1;">
-          <strong style="color:${kindColor(ev.kind)};">[${esc(ev.kind)}]</strong>
-          <span>${esc(ev.name)}</span>
+    const gameEvHtml = liveEvs.map(ev => {
+      const rem = formatEventRemain(ev.endMs);
+      return `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:5px 0;border-bottom:1px solid rgba(43,61,87,0.45);">
+          <div style="min-width:0;flex:1;">
+            <strong style="color:${kindColor(ev.kind)};">[${esc(ev.kind)}]</strong>
+            <span>${esc(ev.name)}</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:5px;white-space:nowrap;">
+            <span class="ev-remain-pill ${rem.urgent ? 'urgent' : ''}">${esc(rem.text)}</span>
+            <button class="btn btn-sm btn-gold" data-nav-route="${esc(ev.route)}">直达↗</button>
+          </div>
         </div>
-        <div style="display:flex;align-items:center;gap:5px;white-space:nowrap;">
-          <span style="font-size:10px;color:var(--text-gold);">${esc(ev.remain || '进行中')}</span>
-          <button class="btn btn-sm btn-gold" data-nav-route="${esc(ev.route)}">直达↗</button>
-        </div>
-      </div>
-    `).join('');
+      `;
+    }).join('');
 
     const eventsHtml = `
       <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:5px;">
         <span style="font-size:10.5px;color:var(--text-gold);">
-          当期活动（中文 Wiki 自动每 3h 同步${state.wikiEventsMeta?.syncedAt ? ` · ${esc(state.wikiEventsMeta.syncedAt)}` : ''}）
+          仅显示当前进行中 · 灰机中文Wiki${state.wikiEventsMeta?.syncedAt ? ` (${esc(state.wikiEventsMeta.syncedAt)})` : ''}
         </span>
         <a class="btn btn-sm" href="https://gbf.huijiwiki.com/wiki/%E9%A6%96%E9%A1%B5" target="_blank" rel="noopener">灰机Wiki↗</a>
       </div>
-      ${wikiEvHtml || gameEvHtml || `<div style="font-size:11px;color:var(--text-muted);">${esc(state.wikiEventsMeta?.autoError || '正在自动同步活动：若灰机 Wiki 触发盾墙，点右上角开一次灰机首页（或点上方一键读取游戏主页）即可自动写入！')}</div>`}
+      ${wikiEvHtml || gameEvHtml || `<div style="font-size:11px;color:var(--text-muted);">${esc(state.wikiEventsMeta?.autoError || '暂无已捕获的当期进行中中文活动：点右上角打开一次「灰机Wiki↗」首页即可自动抓取并计算精确剩余时长！')}</div>`}
       ${wikiEvHtml && gameEvHtml ? gameEvHtml : ''}
     `;
 
@@ -263,7 +280,6 @@
     ` : '';
 
     return `
-      ${syncBarHtml}
       <div class="kpi-strip">
         <div class="kpi-cell"><div class="kpi-num ${st.daily > 0 ? 'warn' : 'ok'}">${st.daily}</div><div class="kpi-lbl">每日待办</div></div>
         <div class="kpi-cell"><div class="kpi-num ${st.weekly > 0 ? 'warn' : 'ok'}">${st.weekly}</div><div class="kpi-lbl">每周待办</div></div>
@@ -273,7 +289,7 @@
 
       ${rareGridHtml}
 
-      <div class="ribbon">当期进行中活动（按种类归类）</div>
+      <div class="ribbon">当期进行中活动（中文名 · 精确剩余时长）</div>
       <div class="box accent-cyan">${eventsHtml}</div>
 
       <div class="ribbon">每日副本自发追踪（猎金 / 六龙 / 自定义 · 04:00重置）</div>
@@ -291,7 +307,7 @@
 
       <div class="box dashed-gold" style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
         <div style="font-size:11px;color:var(--text-gold);">
-          宝晶石：<strong>${state.crystals ? Number(state.crystals).toLocaleString() : '--'}</strong> ｜ 攒井：${state.sparkDraws || 0}/300
+          实时连接：<strong>${state.hasLiveGameData ? '已接入游戏 ✓' : '待同步（请切至「仓库」同步）'}</strong>
         </div>
         <a class="btn btn-sm btn-gold" href="${esc(settings.guideSiteUrl || CAT.guideSiteUrl)}" target="_blank" rel="noopener">2026攻略站 ↗</a>
       </div>
@@ -496,44 +512,46 @@
       if (invLocFilter === 'bag') rows = rows.filter(r => !r.loc || r.loc === '背包');
       else if (invLocFilter === 'stash') rows = rows.filter(r => r.loc && r.loc.includes('仓库'));
       if (invElement !== 'all') rows = rows.filter(r => r.el === invElement);
-      if (q) rows = rows.filter(r => `${r.name} ${r.id} ${r.loc || ''}`.toLowerCase().includes(q));
+      if (q) rows = rows.filter(r => `${resolveZhName('weapon', r.id, r.name)} ${r.name} ${r.id} ${r.loc || ''}`.toLowerCase().includes(q));
       listHtml = rows.length > 0
         ? rows.slice(0, 80).map(w => {
             const icon = gbfCdnIcon('weapon', w.id);
+            const zhName = resolveZhName('weapon', w.id, w.name);
             return `
               <div class="inv-row">
                 <img class="inv-thumb" src="${icon}" onerror="this.src='${assetUrl('assets/icon-48.png')}'" alt="" />
                 <div style="flex:1;">
-                  <div>${dynamicHoverSpan({ kind: '武器', id: w.id, name: w.name, sub: `${w.loc || '背包'} · Lv${w.level} · SLv${w.skillLevel} · ${w.uncap}★`, desc: `武器ID: ${w.id}`, icon })}</div>
+                  <div>${dynamicHoverSpan({ kind: '武器', id: w.id, name: zhName, sub: `${w.loc || '背包'} · Lv${w.level} · SLv${w.skillLevel} · ${w.uncap}★`, desc: w.name !== zhName ? w.name : `武器ID: ${w.id}`, icon })}</div>
                   <div style="font-size:10px;color:var(--text-muted);">[${esc(w.loc || '背包')}] Lv${w.level} ｜ SLv${w.skillLevel} ｜ ${w.uncap}★</div>
                 </div>
               </div>
             `;
           }).join('')
         : `<div class="box dashed-gold" style="text-align:center;font-size:11px;">
-             尚未读取到武器（背包 + 仓库）。点上方 <strong>[⚡ 一键自动读取]</strong> 即可自动全量同步，无需手填！
+             尚未读取到武器（背包 + 仓库）。点上方 <strong>[⚡ 一键读取仓库]</strong> 或进游戏武器页自动同步！
            </div>`;
     } else if (invSubTab === 'summons') {
       let rows = Object.values(inv.summons || {});
       if (invLocFilter === 'bag') rows = rows.filter(r => !r.loc || r.loc === '背包');
       else if (invLocFilter === 'stash') rows = rows.filter(r => r.loc && r.loc.includes('仓库'));
       if (invElement !== 'all') rows = rows.filter(r => r.el === invElement);
-      if (q) rows = rows.filter(r => `${r.name} ${r.id} ${r.loc || ''}`.toLowerCase().includes(q));
+      if (q) rows = rows.filter(r => `${resolveZhName('summon', r.id, r.name)} ${r.name} ${r.id} ${r.loc || ''}`.toLowerCase().includes(q));
       listHtml = rows.length > 0
         ? rows.slice(0, 80).map(sm => {
             const icon = gbfCdnIcon('summon', sm.id);
+            const zhName = resolveZhName('summon', sm.id, sm.name);
             return `
               <div class="inv-row">
                 <img class="inv-thumb" src="${icon}" onerror="this.src='${assetUrl('assets/icon-48.png')}'" alt="" />
                 <div style="flex:1;">
-                  <div>${dynamicHoverSpan({ kind: '召唤石', id: sm.id, name: sm.name, sub: `${sm.loc || '背包'} · Lv${sm.level} · ${sm.uncap}★`, desc: `召唤ID: ${sm.id}`, icon })}</div>
+                  <div>${dynamicHoverSpan({ kind: '召唤石', id: sm.id, name: zhName, sub: `${sm.loc || '背包'} · Lv${sm.level} · ${sm.uncap}★`, desc: sm.name !== zhName ? sm.name : `召唤ID: ${sm.id}`, icon })}</div>
                   <div style="font-size:10px;color:var(--text-muted);">[${esc(sm.loc || '背包')}] Lv${sm.level} ｜ ${sm.uncap}★</div>
                 </div>
               </div>
             `;
           }).join('')
         : `<div class="box dashed-gold" style="text-align:center;font-size:11px;">
-             尚未读取到召唤石（背包 + 仓库）。点上方 <strong>[⚡ 一键自动读取]</strong> 即可自动全量同步，无需手填！
+             尚未读取到召唤石（背包 + 仓库）。点上方 <strong>[⚡ 一键读取仓库]</strong> 或进游戏召唤页自动同步！
            </div>`;
     } else if (invSubTab === 'materials') {
       let rows = Object.values(inv.materials || {});
@@ -551,18 +569,17 @@
             `;
           }).join('')
         : `<div class="box dashed-gold" style="text-align:center;font-size:11px;">
-             尚未采集到材料库存。<br/>点上方 <strong>[去录材料 /#item ↗]</strong> 打开游戏道具/素材页即自动同步！
+             尚未采集到材料库存。点上方 <strong>[⚡ 一键读取]</strong> 或点 <strong>[去道具页 /#item↗]</strong> 进游戏浏览一下即自动捕获！
            </div>`;
     } else if (invSubTab === 'teams') {
-      // 按玩家真实仓库匹配 68 Boss × 225 套可溯源攻略站配队（默认严格限定近 2 年：当前年份-1 ~ 当前年份，即 2025-2026！）
-      // 卡片样式按玩家要求：主角职业 + 角色头像卡（红框「核心」标）+ 武器盘图标条 + 召唤石盘图标条 + 精确溯源日期！
+      // 副本配队：完全参照攻略站格式（主角真实职业立绘 + 中文职业名 + 主角技能 + 等高角色卡 + 主手+3×3武器盘 + 主/好/副召唤盘）
       const flatSetups = [];
       for (const b of IDX.bosses || []) {
         for (const s of b.setups || []) {
           const isFresh = s.year >= MIN_FRESH_YEAR && s.year <= CUR_YEAR;
           if (teamsFreshOnly && !isFresh) continue;
           if (invElement !== 'all' && s.el && s.el !== invElement) continue;
-          const hay = `${b.zh} ${b.en} ${b.group} ${s.title} ${s.job} ${s.chars.map(c => c.name + ' ' + c.orig).join(' ')}`.toLowerCase();
+          const hay = `${b.zh} ${b.en} ${b.group} ${s.title} ${s.jobZh || ''} ${s.chars.map(c => c.name + ' ' + c.orig).join(' ')}`.toLowerCase();
           if (q && !hay.includes(q)) continue;
           const trackable = s.chars.filter(c => c.id);
           const hit = trackable.filter(c => ownedSet.has(c.id)).length;
@@ -586,59 +603,127 @@
       listHtml = filterNotice + (flatSetups.slice(0, 20).map(({ boss, setup, hit, total, isFresh }) => {
         const full = total > 0 && hit === total;
         const bossIcon = boss.iconFile ? assetUrl(`assets/icons/${boss.iconFile}`) : assetUrl('assets/icon-48.png');
+        const jobZh = setup.jobZh || '主角';
+        const jobImgUrl = assetUrl(setup.jobImg || 'assets/mc/djeeta.png');
 
-        // 1. 图文角色卡条（主角 + 最多 5 名角色，红框「核心」标 + 绿标已持有）
-        const jobCard = `
-          <div class="unit-card">
-            <img src="${bossIcon}" onerror="this.src='${assetUrl('assets/icon-48.png')}'" alt="" />
-            <div class="unit-name" title="${esc(setup.job || '主角')}">${esc(setup.job || '主角')}</div>
+        // 1. 等高 6 格阵容条：第 1 格主角真实职业立绘 + 中文职业名，后 5 格等高角色卡（灰机中文名）
+        const heroCard = `
+          <div class="unit-card is-hero" title="主角职业：${esc(jobZh)}">
+            <span class="unit-hero-tag">主角</span>
+            <img src="${jobImgUrl}" onerror="this.src='${assetUrl('assets/mc/djeeta.png')}'" alt="${esc(jobZh)}" />
+            <div class="unit-name">${dynamicHoverSpan({ kind: '主角职业', id: '', name: jobZh, sub: (setup.jobSkills || []).join(' / ') || '主角职业', desc: '姬塔官方职业立绘 · 中文名源自灰机Wiki', icon: jobImgUrl })}</div>
           </div>
         `;
-        const charCards = setup.chars.slice(0, 5).map(c => {
+        const charCards = [];
+        for (let i = 0; i < 5; i++) {
+          const c = setup.chars[i];
+          if (!c) {
+            charCards.push('<div class="unit-card is-empty">灵活位</div>');
+            continue;
+          }
           const has = Boolean(c.id && ownedSet.has(c.id));
           const cIcon = c.id ? gbfCdnIcon('char', c.id) : assetUrl('assets/icon-48.png');
-          return `
+          charCards.push(`
             <div class="unit-card ${c.core ? 'is-core' : ''} ${has ? 'is-owned' : ''}" title="${esc(c.name)} (${esc(c.orig)})">
               ${c.core ? '<span class="unit-core-tag">核心</span>' : ''}
               ${has ? '<span class="unit-own-tag">✓</span>' : ''}
-              <img src="${cIcon}" onerror="this.src='${assetUrl('assets/icon-48.png')}'" alt="" />
+              <img src="${cIcon}" onerror="this.src='${assetUrl('assets/icon-48.png')}'" alt="${esc(c.name)}" />
               <div class="unit-name">${dynamicHoverSpan({ kind: '角色', id: c.id, name: c.name, sub: `${c.core ? '核心位' : '灵活位'} · ${has ? '仓库已有✓' : '未持有'}`, desc: c.orig, icon: cIcon })}</div>
             </div>
-          `;
-        }).join('');
+          `);
+        }
 
-        // 2. 武器盘建议条
-        const weapHtml = (setup.weapons && setup.weapons.length > 0) ? `
-          <div class="grid-strip-label">武器盘建议（${setup.weapons.length} 类 · 悬浮看武器实图）</div>
-          <div class="weapon-strip">
-            ${setup.weapons.slice(0, 10).map(w => {
-              const wIcon = w.id ? gbfCdnIcon('weapon', w.id) : assetUrl('assets/icon-48.png');
-              return `
-                <div class="weapon-card ${w.core ? 'is-core' : ''}">
-                  ${w.count > 1 ? `<span class="weapon-cnt">×${w.count}</span>` : ''}
-                  <img src="${wIcon}" onerror="this.src='${assetUrl('assets/icon-48.png')}'" alt="" />
-                  <div class="unit-name">${dynamicHoverSpan({ kind: '武器', id: w.id, name: w.name, sub: `${w.count}把${w.role ? ' · ' + w.role : ''}`, desc: w.orig, icon: wIcon })}</div>
-                </div>
-              `;
-            }).join('')}
-          </div>
-        ` : `<div style="margin-top:5px;font-size:10px;color:var(--text-muted);">※ 原攻略帖未逐格列出武器盘（请点下方原出处查看文字说明）</div>`;
-
-        // 3. 召唤石盘建议条
-        const summHtml = (setup.summons && setup.summons.length > 0) ? `
-          <div class="grid-strip-label">召唤石盘建议</div>
-          <div class="summon-strip">
-            ${setup.summons.slice(0, 5).map(sm => {
-              const sIcon = sm.id ? gbfCdnIcon('summon', sm.id) : assetUrl('assets/icon-48.png');
-              return `
-                <div class="summon-card">
-                  <img src="${sIcon}" onerror="this.src='${assetUrl('assets/icon-48.png')}'" alt="" />
-                  <div class="unit-name">${dynamicHoverSpan({ kind: '召唤石', id: sm.id, name: sm.name, sub: sm.slot || '召唤位', desc: sm.orig, icon: sIcon })}</div>
-                </div>
-              `;
-            }).join('')}
+        // 2. 主角技能栏（中文 / 汉字原名）
+        const mcSkillsHtml = (setup.jobSkills && setup.jobSkills.length > 0) ? `
+          <div class="mc-skills-bar">
+            <span class="mc-skills-lbl">主角技能(${esc(jobZh)})：</span>
+            ${setup.jobSkills.map(sk => `<span class="mc-skill-chip">${esc(sk)}</span>`).join('')}
           </div>
         ` : '';
+
+        // 3. 攻略站同款武器盘：左主手大卡 + 右 3×3 九宫格副手
+        let weapHtml = `<div style="margin-top:5px;font-size:10px;color:var(--text-muted);">※ 原攻略未提供逐格武器盘（请点下方原出处查看）</div>`;
+        if (setup.weapons && setup.weapons.length > 0) {
+          const mhIdx = Math.max(0, setup.weapons.findIndex(w => w.isMh));
+          const mh = setup.weapons[mhIdx] || setup.weapons[0];
+          const mhIcon = mh.id ? gbfCdnIcon('weapon', mh.id) : assetUrl('assets/icon-48.png');
+          const subSlots = [];
+          setup.weapons.forEach((w, idx) => {
+            if (idx === mhIdx) return;
+            const n = Math.max(1, Math.min(w.count || 1, 9));
+            for (let k = 0; k < n && subSlots.length < 9; k++) subSlots.push(w);
+          });
+          while (subSlots.length < 9) subSlots.push(null);
+
+          weapHtml = `
+            <div class="grid-strip-label">
+              <span>武器盘（主手 + 3×3 副手）</span>
+              <span style="color:var(--text-muted);font-weight:400;">共 ${setup.weapons.length} 种 · 悬浮看实图</span>
+            </div>
+            <div class="weapon-layout">
+              <div class="mainhand-card ${mh.core ? 'is-core' : ''}">
+                <div class="mh-tag">主手武器</div>
+                <img src="${mhIcon}" onerror="this.src='${assetUrl('assets/icon-48.png')}'" alt="${esc(mh.name)}" />
+                <div class="unit-name" style="margin-top:3px;">${dynamicHoverSpan({ kind: '主手武器', id: mh.id, name: mh.name, sub: mh.role || '主手', desc: mh.orig, icon: mhIcon })}</div>
+              </div>
+              <div class="wg-grid">
+                ${subSlots.map(w => {
+                  if (!w) return '<div class="weapon-card is-empty">空</div>';
+                  const wIcon = w.id ? gbfCdnIcon('weapon', w.id) : assetUrl('assets/icon-48.png');
+                  return `
+                    <div class="weapon-card ${w.core ? 'is-core' : ''}">
+                      ${w.count > 1 ? `<span class="weapon-cnt">×${w.count}</span>` : ''}
+                      <img src="${wIcon}" onerror="this.src='${assetUrl('assets/icon-48.png')}'" alt="${esc(w.name)}" />
+                      <div class="unit-name">${dynamicHoverSpan({ kind: '副手武器', id: w.id, name: w.name, sub: `${w.count}把${w.role ? ' · ' + w.role : ''}`, desc: w.orig, icon: wIcon })}</div>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+          `;
+        }
+
+        // 4. 攻略站同款召唤石盘：主召 + 好友 + 副召 4 格（+ 副召加护）
+        let summHtml = '';
+        if (setup.summons && setup.summons.length > 0) {
+          const mains = setup.summons.filter(x => x.pos === 'main');
+          const friends = setup.summons.filter(x => x.pos === 'friend');
+          const subs = setup.summons.filter(x => x.pos === 'sub');
+          const supports = setup.summons.filter(x => x.pos === 'support');
+          const slots6 = [
+            { lbl: '主召', item: mains[0] || null, main: true },
+            { lbl: '好友', item: friends[0] || null, main: true },
+            { lbl: '副召1', item: subs[0] || null, main: false },
+            { lbl: '副召2', item: subs[1] || null, main: false },
+            { lbl: '副召3', item: subs[2] || null, main: false },
+            { lbl: '副召4', item: subs[3] || null, main: false }
+          ];
+          const extraLine = supports.length > 0
+            ? `<div class="sum-extra-line">副召加护位：${supports.map(x => esc(x.name)).join('、')}</div>`
+            : '';
+
+          summHtml = `
+            <div class="grid-strip-label">
+              <span>召唤石盘（主召 · 好友 · 副召 4 格）</span>
+            </div>
+            <div class="sum-layout">
+              ${slots6.map(sl => {
+                if (!sl.item) {
+                  return `<div class="summon-card is-empty"><div class="sum-slot-lbl">${sl.lbl}</div><div class="sum-empty-ph">空</div><div class="unit-name" style="color:var(--text-muted);">-</div></div>`;
+                }
+                const sIcon = sl.item.id ? gbfCdnIcon('summon', sl.item.id) : assetUrl('assets/icon-48.png');
+                return `
+                  <div class="summon-card ${sl.main ? 'is-main' : ''}">
+                    <div class="sum-slot-lbl">${sl.lbl}</div>
+                    <img src="${sIcon}" onerror="this.src='${assetUrl('assets/icon-48.png')}'" alt="${esc(sl.item.name)}" />
+                    <div class="unit-name">${dynamicHoverSpan({ kind: '召唤石', id: sl.item.id, name: sl.item.name, sub: sl.lbl, desc: sl.item.orig, icon: sIcon })}</div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+            ${extraLine}
+          `;
+        }
 
         return `
           <div class="box ${full ? 'accent-green' : 'accent-cyan'}">
@@ -649,7 +734,8 @@
               <span class="${isFresh ? 'fresh-badge' : 'stale-badge'}">${isFresh ? `${setup.year} 现环境✓` : '旧版/未标年'}</span>
             </div>
             <div style="font-size:10.5px;color:var(--text-muted);margin-top:2px;">${esc(setup.title)}</div>
-            <div class="party-strip">${jobCard}${charCards}</div>
+            <div class="party-strip">${heroCard}${charCards.join('')}</div>
+            ${mcSkillsHtml}
             ${weapHtml}
             ${summHtml}
             ${provenanceHtml(setup.source)}
@@ -671,10 +757,14 @@
         </div>
         <div style="display:flex;gap:5px;margin-top:6px;">
           <button id="runFullSyncBtn" class="btn btn-sm btn-gold" style="flex:1;" ${sp.running ? 'disabled' : ''}>
-            ${sp.running ? `自动读取中 ${sp.pct}%...` : '⚡ 一键自动读取：背包 + 仓库(1-6) + 稀有素材'}
+            ${sp.running ? `自动读取中 ${sp.pct}%...` : '⚡ 一键读取：背包 + 仓库(1-6) + FFJ/JGJ/黑钢'}
           </button>
         </div>
-        ${sp.step ? `<div style="margin-top:4px;font-size:10px;color:var(--text-gold);">${esc(sp.step)}</div>` : ''}
+        <div style="display:flex;gap:5px;margin-top:5px;">
+          <button class="btn btn-sm" style="flex:1;" data-nav-route="list">进角色页 /#list 补采↗</button>
+          <button class="btn btn-sm" style="flex:1;" data-nav-route="item">进道具页 /#item 补采↗</button>
+        </div>
+        ${sp.step ? `<div style="margin-top:5px;font-size:10px;color:var(--text-gold);">${esc(sp.step)}</div>` : ''}
       </div>
 
       <div class="seg-group" style="display:grid;grid-template-columns:repeat(5,1fr);">
@@ -682,7 +772,7 @@
         <button class="seg-btn ${invSubTab === 'weapons' ? 'active' : ''}" data-inv-tab="weapons">武器</button>
         <button class="seg-btn ${invSubTab === 'summons' ? 'active' : ''}" data-inv-tab="summons">召唤</button>
         <button class="seg-btn ${invSubTab === 'materials' ? 'active' : ''}" data-inv-tab="materials">材料</button>
-        <button class="seg-btn ${invSubTab === 'teams' ? 'active' : ''}" data-inv-tab="teams">配队225</button>
+        <button class="seg-btn ${invSubTab === 'teams' ? 'active' : ''}" data-inv-tab="teams">副本配队</button>
       </div>
 
       <div style="display:flex;gap:6px;">
@@ -906,7 +996,6 @@
     openDrawer('[情境触发] 卡池评估 · 仅进 /#gacha 自动弹出', `
       <div class="box" style="display:flex;justify-content:space-between;align-items:center;">
         <span style="color:#7af0b3;font-weight:700;">● ${esc(state.gachaContext?.rate || '6% FLASH / 复刻池')}</span>
-        <span style="color:var(--text-gold);">攒井：${state.sparkDraws || 0} / 300 抽</span>
       </div>
       ${cardsHtml}
       <div class="box dashed-gold">
@@ -917,8 +1006,8 @@
     const copyBtn = $('#copyBoxPromptBtn');
     if (copyBtn) {
       copyBtn.addEventListener('click', async () => {
-        const ownedList = Object.values(state.inventory?.chars || {}).map(c => c.name || c.id).slice(0, 60).join('、');
-        const prompt = `【GBF 2026 抽卡/下井决策咨询】\n- 当前卡池：${state.gachaContext?.rate || '6% FLASH'}\n- 资源：宝晶石 ${state.crystals || 0}（约 ${state.sparkDraws || 0}/300 抽）\n- 主攻属性：${(settings.selectedElements || []).join('+') || '未锁单属'}\n- 已持有角色：${ownedList || '暂未录入'}\n请直接给出「是否下井 / 井谁 / 理由」三点结论。`;
+        const ownedList = Object.values(state.inventory?.chars || {}).map(c => resolveZhName('char', c.id, c.name)).slice(0, 60).join('、');
+        const prompt = `【GBF 2026 抽卡/下井决策咨询】\n- 当前卡池：${state.gachaContext?.rate || '6% FLASH'}\n- 主攻属性：${(settings.selectedElements || []).join('+') || '未锁单属'}\n- 已持有角色：${ownedList || '暂未录入'}\n请直接给出「是否下井 / 井谁 / 理由」三点结论。`;
         await navigator.clipboard.writeText(prompt);
         copyBtn.textContent = '✓ 已复制！可直接粘贴到 Gemini / DeepSeek';
       });
@@ -1289,9 +1378,14 @@
     });
   }
 
+  let tickSec = 0;
   setInterval(() => {
+    tickSec++;
     const rc = $('#resetClock');
     if (rc) rc.textContent = timeToJstReset();
+    if (tickSec % 60 === 0 && activeTab === 'today' && !settings.miniMode && !$('#drawerOverlay').classList.contains('open')) {
+      render();
+    }
   }, 1000);
 
   loadAll();

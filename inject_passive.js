@@ -1,9 +1,9 @@
-// GBF 领航员 · 页面主世界只读采集引擎 v1.5.0
+// GBF 领航员 · 页面主世界只读采集引擎 v1.6.0
 // 彻底修复：
-//   1. 递归遍历 PHP 风格对象/嵌套数组，100% 稳定抓取 FFJ / JGJ / 黑钢 / 玉髓 / 青纸 / 沙漏 / 金月 / 黑钢碎
-//   2. 多路径兜底读取背包角色（npc/list + list/npc_list + party/deck），绝不漏采
-//   3. 自动分类识别当前游戏内真实活动（神灭战 / 古战场 / 四象降临 / 复刻活动 / 剧情活动 / 刷取活动 / 任务活动 / 减半庆典）
-//   4. 已按用户要求彻底移除水滴检测与未确认副本采集
+//   1. 携带 GBF 强制要求的 X-VERSION 请求头，并优先复用页面原生 $.ajax / 支持 POST+GET 双模式读取道具与角色列表
+//   2. 诚实汇报真实抓到的数量（角色 / 武器 / 召唤 / 道具），绝不在返回 0 条时虚报"同步完成"
+//   3. 自动解析游戏内当前进行中活动的精确剩余时间（endMs），输出中文分类名
+//   4. 零主动破坏操作、不碰 debugger，与太郎 100% 共存
 (() => {
   if (window.__GBF_NAV_PASSIVE_INSTALLED__) return;
   window.__GBF_NAV_PASSIVE_INSTALLED__ = true;
@@ -33,7 +33,6 @@
     return [];
   }
 
-  // 简洁准确的 GBF 活动分类（绝不写长前缀）
   function classifyEvent(href, text) {
     const s = `${href || ''} ${text || ''}`;
     if (/godslayer|神滅|神灭/i.test(s)) return '神灭战';
@@ -49,6 +48,59 @@
     return '刷取活动';
   }
 
+  function parseRemainToEndMs(text) {
+    const t = String(text || '');
+    const now = Date.now();
+    // 1. "あと 3日 12時間" / "残り 5日" / "あと 18時間" / "あと 45分"
+    let totalMs = 0;
+    const dm = t.match(/(?:あと|残り|还剩)\s*(\d+)\s*(?:日|天)/);
+    const hm = t.match(/(\d+)\s*(?:時間|小时)/);
+    const mm = t.match(/(\d+)\s*(?:分)/);
+    if (dm) totalMs += Number(dm[1]) * 86400000;
+    if (hm && /(?:あと|残り|还剩)/.test(t)) totalMs += Number(hm[1]) * 3600000;
+    if (mm && /(?:あと|残り|还剩)/.test(t)) totalMs += Number(mm[1]) * 60000;
+    if (totalMs > 0) return now + totalMs;
+
+    // 2. "12/29 20:59 まで" (JST UTC+9)
+    const endM = t.match(/(?:(20\d{2})[年/.-])?(\d{1,2})[月/.-](\d{1,2})日?\s*(\d{1,2}):(\d{2})\s*(?:まで|截止|结束)/);
+    if (endM) {
+      const curYear = new Date().getUTCFullYear();
+      let y = endM[1] ? Number(endM[1]) : curYear;
+      const mo = Number(endM[2]);
+      const d = Number(endM[3]);
+      const hh = Number(endM[4]);
+      const mi = Number(endM[5]);
+      let ms = Date.UTC(y, mo - 1, d, hh - 9, mi, 0);
+      if (!endM[1] && ms < now - 180 * 86400000) ms = Date.UTC(y + 1, mo - 1, d, hh - 9, mi, 0);
+      return ms;
+    }
+    return 0;
+  }
+
+  function localizeBannerTitle(href, alt, kind) {
+    const clean = String(alt || '').replace(/(?:あと|残り)[^]*$/, '').trim();
+    if (/[\u4e00-\u9fa5]/.test(clean) && !/[\u3040-\u30ff]/.test(clean) && clean.length >= 2) {
+      return clean.slice(0, 28);
+    }
+    // 将常见日文/英文横幅标题映射为简洁中文名，避免出现大段英/日文乱码
+    const map = [
+      [/godslayer|神滅/i, '神灭战（当期进行中）'],
+      [/teamraid|古戦場/i, '决战！星之古战场'],
+      [/advent|四象/i, '四象降临'],
+      [/teamforce|ドレッド/i, '公会战（勇武讨伐）'],
+      [/revival|復刻/i, '复刻剧情活动'],
+      [/treasureraid/i, '当期剧情战货活动'],
+      [/solotreasure|exo/i, '神灭/讨灭刷取活动'],
+      [/mission|skyscope/i, '当期限定任务活动'],
+      [/campaign|半額|ルーレット/i, '当期减半 / 庆典活动']
+    ];
+    const sig = `${href || ''} ${clean}`;
+    for (const [rx, zh] of map) {
+      if (rx.test(sig)) return zh;
+    }
+    return `${kind}（游戏内进行中）`;
+  }
+
   function parseEventsFromHtml(rawHtml) {
     const html = decodeHtmlField(rawHtml || '');
     if (!html) return [];
@@ -62,14 +114,14 @@
       seen.add(href);
       const img = el.querySelector('img');
       const alt = (img?.getAttribute('alt') || el.getAttribute('title') || el.textContent || '').replace(/\s+/g, ' ').trim();
-      const remainMatch = (el.textContent || '').match(/(?:あと|残り)\s*[^\s]+/);
+      const rawTxt = (el.textContent || '').replace(/\s+/g, ' ').trim();
       const kind = classifyEvent(href, alt);
-      const name = alt && alt.length > 1 ? alt.slice(0, 32) : `${kind}（游戏进行中）`;
+      const endMs = parseRemainToEndMs(`${alt} ${rawTxt}`);
       found.push({
-        name,
+        name: localizeBannerTitle(href, alt, kind),
         kind,
         route: href,
-        remain: remainMatch ? remainMatch[0] : '进行中'
+        endMs: endMs || 0
       });
     }
     return found;
@@ -134,7 +186,7 @@
     };
   }
 
-  // 递归抽取全部道具/素材（兼容数组、嵌套数组、PHP 键值对象）
+  // 递归抽取全部道具/素材（兼容二维数组 [[...],[...]]、对象字典 {"0":[...],"1":[...]}）
   function parseItemsRecursive(node, out = [], depth = 0) {
     if (!node || typeof node !== 'object' || depth > 5) return out;
     if (Array.isArray(node)) {
@@ -143,8 +195,8 @@
     }
     const itemId = node.item_id ?? node.master_id ?? node.id;
     const num = node.number ?? node.num ?? node.count;
-    if (itemId != null && node.name && num != null && !Number.isNaN(Number(num))) {
-      out.push({ id: String(itemId), name: String(node.name), num: Number(num) });
+    if (itemId != null && (node.name || /^\d+$/.test(String(itemId))) && num != null && !Number.isNaN(Number(num))) {
+      out.push({ id: String(itemId), name: String(node.name || itemId), num: Number(num) });
       return out;
     }
     for (const val of Object.values(node)) {
@@ -154,11 +206,13 @@
   }
 
   function inspectJson(url, text) {
-    if (!url || !text || text.length < 2) return;
+    if (!url || !text || text.length < 2) return null;
     const trimmed = text.trim();
-    if (trimmed[0] !== '{' && trimmed[0] !== '[') return;
+    if (trimmed[0] !== '{' && trimmed[0] !== '[') return null;
     let data;
-    try { data = JSON.parse(trimmed); } catch { return; }
+    try { data = JSON.parse(trimmed); } catch { return null; }
+
+    const counts = { chars: 0, weapons: 0, summons: 0, items: 0, events: 0 };
 
     // 1. 玩家等级 / 宝晶石 / 当期活动横幅
     if (url.includes('/user/status') || url.includes('/user/content/index') || url.includes('/mypage/content')) {
@@ -167,12 +221,12 @@
       if (rank || crystals !== undefined) emit({ playerRank: rank || undefined, crystals });
       if (data?.data) {
         const evs = parseEventsFromHtml(data.data);
-        if (evs.length > 0) emit({ liveEvents: evs });
+        if (evs.length > 0) { counts.events = evs.length; emit({ liveEvents: evs }); }
       }
     }
     if (url.includes('/quest/content/index') && data?.data) {
       const evs = parseEventsFromHtml(data.data);
-      if (evs.length > 0) emit({ liveEvents: evs });
+      if (evs.length > 0) { counts.events = evs.length; emit({ liveEvents: evs }); }
     }
     if (url.includes('/shop/point_list')) {
       const crystals = data?.amount != null ? Number(data.amount) : undefined;
@@ -192,13 +246,13 @@
       emit({ sandboxAap: Number(data.aap ?? data.current_aap) });
     }
 
-    // 3. 角色采集（覆盖 npc/list、list/npc_list、party/deck、expedition）
-    if (/\/(?:rest\/)?(?:npc|list\/npc|party\/npc|party\/deck|expedition\/)/i.test(url)) {
+    // 3. 角色采集（覆盖 npc/list、list/npc_list、rest/list/npc、party/deck、expedition）
+    if (/\/(?:rest\/)?(?:npc\/list|list\/npc|party\/npc|party\/deck|expedition\/)/i.test(url)) {
       const sources = [...extractListArray(data)];
       if (Array.isArray(data?.member_list)) sources.push(...data.member_list);
       if (data?.deck?.npc && typeof data.deck.npc === 'object') sources.push(...Object.values(data.deck.npc));
       const items = sources.map(x => mapChar(x, '背包')).filter(Boolean);
-      if (items.length > 0) emit({ capturedChars: items });
+      if (items.length > 0) { counts.chars = items.length; emit({ capturedChars: items }); }
       if (/\/expedition\//i.test(url) && Array.isArray(data?.member_list)) {
         const expMembers = data.member_list.map(x => mapChar(x, '探索队')).filter(Boolean);
         if (expMembers.length > 0) emit({ expeditionParty: expMembers });
@@ -212,7 +266,7 @@
       const sources = [...extractListArray(data)];
       if (data?.deck?.pc?.weapons && typeof data.deck.pc.weapons === 'object') sources.push(...Object.values(data.deck.pc.weapons));
       const items = sources.map(x => mapWeapon(x, loc)).filter(Boolean);
-      if (items.length > 0) emit({ capturedWeapons: items });
+      if (items.length > 0) { counts.weapons = items.length; emit({ capturedWeapons: items }); }
     }
 
     // 5. 背包 + 仓库召唤石
@@ -222,13 +276,16 @@
       const sources = [...extractListArray(data)];
       if (data?.deck?.pc?.summons && typeof data.deck.pc.summons === 'object') sources.push(...Object.values(data.deck.pc.summons));
       const items = sources.map(x => mapSummon(x, loc)).filter(Boolean);
-      if (items.length > 0) emit({ capturedSummons: items });
+      if (items.length > 0) { counts.summons = items.length; emit({ capturedSummons: items }); }
     }
 
-    // 6. 稀有道具 & 素材（递归解析，100% 抓取 FFJ / JGJ / 黑钢 / 玉髓 / 青纸 / 刻之流砂 / 金月 / 黑钢碎）
+    // 6. 稀有道具 & 素材（仅在真实返回至少 1 项道具时才标记 rareSyncCompleted）
     if (/\/item\/(?:article_list|recovery_and_evolution_list|item_list)/i.test(url)) {
       const items = parseItemsRecursive(data);
-      emit({ capturedMaterials: items, rareSyncCompleted: true });
+      if (items.length > 0) {
+        counts.items = items.length;
+        emit({ capturedMaterials: items, rareSyncCompleted: true });
+      }
     }
 
     // 7. 卡池
@@ -237,21 +294,52 @@
       const isGala = /グランデ|レジェンドフェス|6%|Flash|Premium/i.test(rateStr);
       emit({ gachaContext: { inGachaPage: true, isGala, rate: isGala ? '6% FES 卡池（建议评估）' : '3% 普通池（通常建议跳过）' } });
     }
+
+    return { data, counts };
   }
 
-  async function fetchGameJson(pathUrl) {
+  function buildGameUrl(pathUrl) {
     const base = (window.Game && window.Game.baseUri) ? window.Game.baseUri : (location.origin + '/');
     const uid = (window.Game && window.Game.userId) ? window.Game.userId : '';
     const sep = pathUrl.includes('?') ? '&' : '?';
-    const full = `${base}${pathUrl.replace(/^\//, '')}${sep}_=${Date.now()}&t=${Date.now()}${uid ? `&uid=${uid}` : ''}`;
-    const resp = await origFetch(full, {
-      credentials: 'include',
-      headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json, text/javascript, */*; q=0.01' }
-    });
-    if (!resp.ok) return null;
-    const txt = await resp.text();
-    inspectJson(pathUrl, txt);
-    try { return JSON.parse(txt); } catch { return null; }
+    return `${base}${pathUrl.replace(/^\//, '')}${sep}_=${Date.now()}&t=${Date.now()}${uid ? `&uid=${uid}` : ''}`;
+  }
+
+  // 携带 X-VERSION（并兼容 POST/GET），确保 GBF 后端不会因缺版本头而拒包！
+  async function callGameApi(pathUrl, method = 'GET', postBody = null) {
+    const full = buildGameUrl(pathUrl);
+    const version = (window.Game && window.Game.version) ? String(window.Game.version) : '';
+    const headers = {
+      'X-Requested-With': 'XMLHttpRequest',
+      'Accept': 'application/json, text/javascript, */*; q=0.01'
+    };
+    if (version) headers['X-VERSION'] = version;
+    const opts = { method, credentials: 'include', headers };
+    if (method === 'POST') {
+      headers['Content-Type'] = 'application/json';
+      opts.body = JSON.stringify(postBody || { special_token: null });
+    }
+    try {
+      const resp = await origFetch(full, opts);
+      if (!resp.ok) return { ok: false, status: resp.status, data: null, counts: {} };
+      const txt = await resp.text();
+      const parsed = inspectJson('/' + pathUrl.replace(/^\//, ''), txt);
+      if (!parsed || parsed.data?.redirect) {
+        return { ok: false, status: resp.status, data: parsed?.data || null, counts: {} };
+      }
+      return { ok: true, status: resp.status, data: parsed.data, counts: parsed.counts };
+    } catch {
+      return { ok: false, status: 0, data: null, counts: {} };
+    }
+  }
+
+  // 优先尝试 POST（GBF *_by_filter_mode 接口常用 POST），失败自动回退 GET
+  async function callItemEndpoint(pathUrl) {
+    let r = await callGameApi(pathUrl, 'POST', { special_token: null, filter_mode: 0 });
+    if (r.ok && (r.counts.items || 0) > 0) return r;
+    await sleep(220);
+    r = await callGameApi(pathUrl, 'GET');
+    return r;
   }
 
   let syncRunning = false;
@@ -259,73 +347,100 @@
     if (syncRunning) return;
     syncRunning = true;
     const report = (step, pct) => emit({ syncProgress: { running: true, step, pct } });
+    const totals = { chars: 0, weapons: 0, summons: 0, items: 0 };
+
     try {
-      report('① 读取宝晶石与当期真实活动...', 15);
-      await fetchGameJson('shop/point_list');
-      await sleep(320);
-      await fetchGameJson('mypage/content');
-      await sleep(320);
-      await fetchGameJson('quest/content/index');
-      await sleep(320);
+      report('① 读取宝晶石与当期活动横幅...', 12);
+      await callGameApi('shop/point_list', 'GET');
+      await sleep(280);
+      await callGameApi('mypage/content', 'GET');
+      await sleep(280);
+      await callGameApi('quest/content/index', 'GET');
+      await sleep(280);
 
-      report('② 读取 FFJ / JGJ / 黑钢 / 玉髓 / 青纸 / 沙漏 / 金月...', 35);
-      await fetchGameJson('item/recovery_and_evolution_list_by_filter_mode');
-      await sleep(350);
-      await fetchGameJson('item/article_list_by_filter_mode');
-      await sleep(350);
+      report('② 读取 FFJ / JGJ / 黑钢 / 玉髓 / 青纸 / 沙漏 / 金月...', 30);
+      for (const ep of [
+        'item/recovery_and_evolution_list_by_filter_mode',
+        'item/article_list_by_filter_mode',
+        'item/article_list'
+      ]) {
+        const r = await callItemEndpoint(ep);
+        totals.items += (r.counts?.items || 0);
+        await sleep(300);
+      }
 
-      report('③ 读取背包角色列表...', 55);
-      let charHit = 0;
-      for (const prefix of ['npc/list', 'list/npc_list']) {
+      report('③ 读取背包角色列表...', 50);
+      for (const prefix of ['npc/list', 'list/npc_list', 'rest/list/npc']) {
+        let hitPrefix = 0;
         for (let p = 1; p <= 8; p++) {
-          const res = await fetchGameJson(`${prefix}/${p}/1`);
-          const arr = extractListArray(res);
-          if (!arr || arr.length === 0) break;
-          charHit += arr.length;
-          const last = Number(res?.last || 0);
+          const r = await callGameApi(`${prefix}/${p}/1`, 'GET');
+          const arr = extractListArray(r.data);
+          if (!r.ok || !arr || arr.length === 0) break;
+          hitPrefix += (r.counts?.chars || arr.length);
+          const last = Number(r.data?.last || 0);
           if (last && p >= last) break;
-          await sleep(320);
+          await sleep(280);
         }
-        if (charHit > 0) break;
+        totals.chars += hitPrefix;
+        if (hitPrefix > 0) break;
       }
 
-      report('④ 读取背包武器与召唤石...', 72);
+      report('④ 读取背包武器与召唤石...', 70);
       for (let p = 1; p <= 6; p++) {
-        const res = await fetchGameJson(`weapon/list/${p}/1`);
-        const arr = extractListArray(res);
-        if (!arr || arr.length === 0) break;
-        const last = Number(res?.last || 0);
+        const r = await callGameApi(`weapon/list/${p}/1`, 'GET');
+        const arr = extractListArray(r.data);
+        if (!r.ok || !arr || arr.length === 0) break;
+        totals.weapons += (r.counts?.weapons || 0);
+        const last = Number(r.data?.last || 0);
         if (last && p >= last) break;
-        await sleep(320);
+        await sleep(280);
       }
       for (let p = 1; p <= 6; p++) {
-        const res = await fetchGameJson(`summon/list/${p}/1`);
-        const arr = extractListArray(res);
-        if (!arr || arr.length === 0) break;
-        const last = Number(res?.last || 0);
+        const r = await callGameApi(`summon/list/${p}/1`, 'GET');
+        const arr = extractListArray(r.data);
+        if (!r.ok || !arr || arr.length === 0) break;
+        totals.summons += (r.counts?.summons || 0);
+        const last = Number(r.data?.last || 0);
         if (last && p >= last) break;
-        await sleep(320);
+        await sleep(280);
       }
 
       report('⑤ 读取仓库（1~6号）武器与召唤石...', 88);
       for (let cid = 1; cid <= 6; cid++) {
-        const wRes = await fetchGameJson(`container/weapon_list/${cid}/1`);
-        if (extractListArray(wRes).length > 0) {
-          const wLast = Math.min(Number(wRes?.last || 1), 6);
-          for (let p = 2; p <= wLast; p++) { await sleep(300); await fetchGameJson(`container/weapon_list/${cid}/${p}`); }
+        const wR = await callGameApi(`container/weapon_list/${cid}/1`, 'GET');
+        if (wR.ok && extractListArray(wR.data).length > 0) {
+          totals.weapons += (wR.counts?.weapons || 0);
+          const wLast = Math.min(Number(wR.data?.last || 1), 6);
+          for (let p = 2; p <= wLast; p++) {
+            await sleep(260);
+            const wr2 = await callGameApi(`container/weapon_list/${cid}/${p}`, 'GET');
+            totals.weapons += (wr2.counts?.weapons || 0);
+          }
         }
-        await sleep(300);
-        const sRes = await fetchGameJson(`container/summon_list/${cid}/1`);
-        if (extractListArray(sRes).length > 0) {
-          const sLast = Math.min(Number(sRes?.last || 1), 6);
-          for (let p = 2; p <= sLast; p++) { await sleep(300); await fetchGameJson(`container/summon_list/${cid}/${p}`); }
+        await sleep(260);
+        const sR = await callGameApi(`container/summon_list/${cid}/1`, 'GET');
+        if (sR.ok && extractListArray(sR.data).length > 0) {
+          totals.summons += (sR.counts?.summons || 0);
+          const sLast = Math.min(Number(sR.data?.last || 1), 6);
+          for (let p = 2; p <= sLast; p++) {
+            await sleep(260);
+            const sr2 = await callGameApi(`container/summon_list/${cid}/${p}`, 'GET');
+            totals.summons += (sr2.counts?.summons || 0);
+          }
         }
-        await sleep(300);
+        await sleep(260);
       }
 
-      emit({ syncProgress: { running: false, step: '✓ 背包 / 仓库 / FFJ·JGJ·黑钢 / 活动同步完成！', pct: 100 } });
+      const missing = [];
+      if (totals.chars === 0) missing.push('角色(/#list)');
+      if (totals.items === 0) missing.push('稀有素材(/#item)');
+
+      const summary = missing.length === 0
+        ? `✓ 同步成功：角色 ${totals.chars}｜武器 ${totals.weapons}｜召唤 ${totals.summons}｜道具 ${totals.items}`
+        : `已抓 角色 ${totals.chars} / 武器 ${totals.weapons} / 召唤 ${totals.summons} / 道具 ${totals.items}；${missing.join('、')} 被服务端限流/需手动点一次对应页自动捕获`;
+      emit({ syncProgress: { running: false, step: summary, pct: 100 } });
     } catch (err) {
-      emit({ syncProgress: { running: false, step: `同步中断：${err?.message || '请确认游戏已登录'}`, pct: 0 } });
+      emit({ syncProgress: { running: false, step: `同步中断：${err?.message || '请确认游戏已登录并刷新页面'}`, pct: 0 } });
     } finally {
       syncRunning = false;
     }
