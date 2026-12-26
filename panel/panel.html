@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GBF 领航员 · Navigator</title>
+  <link rel="stylesheet" href="../styles/fonts.css" />
+  <link rel="stylesheet" href="../styles/theme.css" />
+</head>
+<body>
+  <!-- 2 行超紧凑迷你窗模式（大面板点击「─ 迷你」即缩小到此形态） -->
+  <div id="miniShell" class="mini-shell">
+    <div class="mini-lines">
+      <div id="miniTodoLine" class="mini-line" title="点击展开大面板查看每日/每周/每月待办">
+        <span>待办：<strong id="miniTodoText" style="color:var(--text-gold);">日 1 ｜ 周 1 ｜ 月 1</strong></span>
+      </div>
+      <div id="miniRaidLine" class="mini-line raid-line" title="点击直达游戏内「未确认副本」页">
+        <span>未确认副本：<strong id="miniRaidText" style="color:#ff9494;">0 项</strong></span>
+        <span style="color:var(--text-gold);font-size:10px;">直达↗</span>
+      </div>
+    </div>
+    <button id="expandMiniBtn" class="btn btn-sm btn-gold" title="还原大面板">□ 展开</button>
+  </div>
+
+  <!-- 完整大面板 -->
+  <div class="full-shell">
+    <header class="top-chrome">
+      <div class="brand-title">GBF NAVIGATOR · <span id="rankLabel">R186</span></div>
+      <div class="chrome-right">
+        <button id="pendingPill" class="pending-pill" title="点击查看全部待确认明细并直达处理">待确认 6</button>
+        <button id="shrinkMiniBtn" class="btn btn-sm" title="缩小为 2 行极简迷你条">─ 迷你</button>
+      </div>
+    </header>
+
+    <nav class="top-tabs" role="tablist">
+      <button class="tab-btn active" data-tab="today">今日[<span id="tabPendingNum">6</span>]</button>
+      <button class="tab-btn" data-tab="elements">六属</button>
+      <button class="tab-btn" data-tab="materials">缺口</button>
+      <button class="tab-btn" data-tab="inventory">仓库</button>
+      <button class="tab-btn" data-tab="settings">设置</button>
+    </nav>
+
+    <main id="panelBody" class="panel-body"></main>
+
+    <!-- 二级浮层（待确认明细 / 长按最值刷点与溯源配队 / 情境卡池预览） -->
+    <div id="drawerOverlay" class="drawer-overlay">
+      <div class="drawer-head">
+        <div id="drawerTitle" class="gbf-art" style="font-size:13px;">详情</div>
+        <button id="drawerClose" class="btn btn-sm btn-gold">× 关闭</button>
+      </div>
+      <div id="drawerBody" class="drawer-body"></div>
+    </div>
+
+    <!-- 鼠标悬浮实图预览卡片（Boss / 武器 / 材料 / 角色） -->
+    <div id="hoverCard" class="hover-card">
+      <div class="hover-card-top">
+        <img id="hoverIcon" class="hover-icon" alt="" />
+        <div>
+          <div id="hoverTag" class="hover-meta-tag">角色</div>
+          <div id="hoverName" class="hover-name"></div>
+          <div id="hoverEn" class="hover-en"></div>
+        </div>
+      </div>
+      <div id="hoverDesc" class="hover-desc"></div>
+      <div id="hoverSrc" class="hover-src"></div>
+    </div>
+  </div>
+
+  <script src="../data/catalog.js"></script>
+  <script src="../data/teams_index.js"></script>
+  <script src="panel.js"></script>
+</body>
+</html>

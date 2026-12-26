@@ -1,0 +1,1030 @@
+// GBF 领航员 · 主面板交互引擎 v1.1
+// 1. 顶部 [─ 迷你] 一键缩小为 2 行超紧凑迷你窗（剩余待办 日/周/月 + 剩余未确认副本）
+// 2. 右上角红色 [待确认 N] 可直接点击展开明细清单
+// 3. 日课/宝晶石每行按钮直接 [直达 ↗] 跳转至 GBF 对应真实页面
+// 4. 完整「仓库」标签：实时被动采集角色/武器/召唤/材料 + 搜索筛选 + 真实仓库匹配 68 Boss × 225 套配队
+
+(() => {
+  const CAT = window.GBF_NAV_CATALOG;
+  const IDX = window.GBF_TEAMS_INDEX || { bosses: [], charDict: {}, bossCount: 0, setupCount: 0 };
+
+  let settings = {};
+  let state = {};
+  let activeTab = 'today';
+  let showElementPicker = false;
+  let invSubTab = 'chars'; // 'chars' | 'weapons' | 'summons' | 'materials' | 'teams'
+  let invQuery = '';
+  let invElement = 'all';
+  let invOnlyOwned = false;
+
+  const $ = (sel) => document.querySelector(sel);
+  const esc = (s) => String(s || '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+
+  function assetUrl(rel) {
+    if (!rel) return '';
+    if (/^https?:\/\//i.test(rel)) return rel;
+    if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.getURL) {
+      return chrome.runtime.getURL(rel);
+    }
+    return '../' + rel;
+  }
+
+  function gbfCdnIcon(kind, id) {
+    if (!id) return assetUrl('assets/icon-48.png');
+    if (kind === 'char') return `https://prd-game-a-granbluefantasy.akamaized.net/assets/img/sp/assets/npc/s/${id}_01.jpg`;
+    if (kind === 'weapon') return `https://prd-game-a-granbluefantasy.akamaized.net/assets/img/sp/assets/weapon/s/${id}.jpg`;
+    if (kind === 'summon') return `https://prd-game-a-granbluefantasy.akamaized.net/assets/img/sp/assets/summon/s/${id}.jpg`;
+    if (kind === 'item') return `https://prd-game-a-granbluefantasy.akamaized.net/assets/img/sp/assets/item/article/s/${id}.jpg`;
+    return assetUrl('assets/icon-48.png');
+  }
+
+  function sendMsg(msg) {
+    return new Promise((resolve) => {
+      if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.sendMessage) {
+        chrome.runtime.sendMessage(msg, (res) => resolve(res || { ok: false }));
+      } else {
+        resolve({ ok: false });
+      }
+    });
+  }
+
+  function entitySpan(entityKey, label) {
+    const ent = CAT.entities[entityKey];
+    const text = label || (ent ? ent.name : entityKey);
+    if (!ent) return `<span class="gbf-art">${esc(text)}</span>`;
+    return `<span class="entity-ref" data-entity="${esc(entityKey)}">${esc(text)}</span>`;
+  }
+
+  function dynamicHoverSpan({ kind, id, name, sub, desc, icon }) {
+    return `<span class="entity-ref" data-dyn-name="${esc(name)}" data-dyn-sub="${esc(sub || '')}" data-dyn-desc="${esc(desc || '')}" data-dyn-icon="${esc(icon || gbfCdnIcon(kind, id))}" data-dyn-kind="${esc(kind || '图鉴')}">${esc(name)}</span>`;
+  }
+
+  function provenanceHtml(src) {
+    if (!src) return '';
+    return `<div class="provenance">
+      <span>溯源：${esc(src.site)}${src.date ? ` (${esc(src.date)})` : ''}</span>
+      <a href="${esc(src.url)}" target="_blank" rel="noopener">核验原出处 ↗</a>
+    </div>`;
+  }
+
+  function getStats() {
+    const tasks = Object.values(state.tasks || {});
+    const pendingAll = tasks.filter(t => !t.done);
+    const daily = pendingAll.filter(t => t.kind === 'todo' && t.period === 'daily').length;
+    const weekly = pendingAll.filter(t => t.kind === 'todo' && t.period === 'weekly').length;
+    const monthly = pendingAll.filter(t => t.kind === 'todo' && t.period === 'monthly').length;
+    const raidTasks = pendingAll.filter(t => t.kind === 'raid').length;
+    const unclaimedLive = Number(state.unclaimedRaidCount || 0);
+    return {
+      total: pendingAll.length,
+      daily, weekly, monthly,
+      raidTasks,
+      unclaimedLive,
+      raidDisplayCount: unclaimedLive > 0 ? unclaimedLive : raidTasks
+    };
+  }
+
+  function formatCountdown(ms) {
+    if (ms <= 0) return '已到期！请立即续水滴';
+    const totalSec = Math.floor(ms / 1000);
+    const h = Math.floor(totalSec / 3600);
+    const m = Math.floor((totalSec % 3600) / 60);
+    const s = totalSec % 60;
+    return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
+
+  function timeToJstReset() {
+    const now = new Date();
+    const next = new Date(now);
+    next.setUTCHours(20, 0, 0, 0);
+    if (next <= now) next.setUTCDate(next.getUTCDate() + 1);
+    return formatCountdown(next - now);
+  }
+
+  function applyChromeAndMode() {
+    const op = Number(settings.panelOpacity ?? 0.96);
+    document.body.style.opacity = String(Math.max(0.45, Math.min(1, op)));
+    document.body.classList.toggle('is-mini', Boolean(settings.miniMode));
+
+    const st = getStats();
+    // 2 行迷你窗文案更新
+    $('#miniTodoText').textContent = `日 ${st.daily} ｜ 周 ${st.weekly} ｜ 月 ${st.monthly}`;
+    $('#miniRaidText').textContent = st.unclaimedLive > 0
+      ? `未领结算 ${st.unclaimedLive} 场`
+      : `待清副本 ${st.raidTasks} 项`;
+
+    // 完整面板顶栏更新
+    $('#rankLabel').textContent = `R${state.playerRank || 186}`;
+    $('#tabPendingNum').textContent = String(st.total);
+    const pill = $('#pendingPill');
+    pill.textContent = st.total > 0 ? `待确认 ${st.total} ▾` : '今日全清 ✓';
+    pill.classList.toggle('all-clear', st.total === 0);
+
+    document.querySelectorAll('.tab-btn').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.tab === activeTab);
+    });
+  }
+
+  // ── Tab 1: 今日看板（每行直接 [直达 ↗] 跳进对应游戏页）──
+  function renderToday() {
+    const st = getStats();
+    const wd = state.waterDrop || { active: false, buffs: '未开启', expiresAt: 0 };
+    const remainMs = Math.max(0, (wd.expiresAt || 0) - Date.now());
+    const pct = Math.min(100, Math.round((remainMs / (2 * 3600 * 1000)) * 100));
+    const wdUrgent = remainMs < 15 * 60 * 1000;
+
+    const liveBanner = state.hasLiveGameData
+      ? `<div style="font-size:10.5px;color:#7af0b3;display:flex;justify-content:space-between;padding:4px 8px;background:#0f2018;border:1px solid #266b49;">
+           <span>● 已连接游戏被动监听（实时同步中）</span>
+           <span>Tarou 共存 ✓</span>
+         </div>`
+      : `<div style="font-size:10.5px;color:#ffd369;display:flex;justify-content:space-between;align-items:center;padding:5px 8px;background:#201a0e;border:1px solid #8a6a2a;">
+           <span>○ 当前为初始状态：在游戏里点一次主页/列表即自动同步你的真实数据</span>
+           <button class="btn btn-sm btn-gold" data-nav-route="mypage">回主页同步↗</button>
+         </div>`;
+
+    const taskEntries = Object.entries(state.tasks || {});
+    const tasksHtml = taskEntries.map(([id, t]) => `
+      <div class="task-row ${t.done ? 'done' : ''}">
+        <div class="task-left" data-toggle-task="${esc(id)}">
+          <span class="task-check">${t.done ? '✓' : ''}</span>
+          <span class="task-text">${esc(t.label)}</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <span class="task-reward">${esc(t.reward)}</span>
+          ${t.route ? `<button class="btn btn-sm btn-gold" data-nav-route="${esc(t.route)}" title="直接跳转到游戏内 /#${esc(t.route)}">直达↗</button>` : ''}
+        </div>
+      </div>
+    `).join('');
+
+    const eventsHtml = CAT.activeEvents.map(ev => `
+      <div style="display:flex;justify-content:space-between;align-items:center;padding:4px 0;border-bottom:1px solid rgba(43,61,87,0.4);">
+        <span><strong style="color:var(--text-gold);">[进行中]</strong> ${esc(ev.name)}</span>
+        <a href="${esc(ev.source.url)}" target="_blank" rel="noopener" style="font-size:10.5px;white-space:nowrap;">${esc(ev.remain)} ↗</a>
+      </div>
+    `).join('');
+
+    return `
+      ${liveBanner}
+      <div class="kpi-strip">
+        <div class="kpi-cell"><div class="kpi-num ${st.daily > 0 ? 'warn' : 'ok'}">${st.daily}</div><div class="kpi-lbl">每日待办</div></div>
+        <div class="kpi-cell"><div class="kpi-num ${st.weekly > 0 ? 'warn' : 'ok'}">${st.weekly}</div><div class="kpi-lbl">每周待办</div></div>
+        <div class="kpi-cell"><div class="kpi-num ${st.monthly > 0 ? 'warn' : 'ok'}">${st.monthly}</div><div class="kpi-lbl">每月待办</div></div>
+        <div class="kpi-cell" style="cursor:pointer;" data-nav-route="quest/assist/unclaimed" title="点此直达未确认副本页"><div class="kpi-num ${st.raidDisplayCount > 0 ? 'warn' : 'ok'}">${st.raidDisplayCount}</div><div class="kpi-lbl">未确认副本↗</div></div>
+      </div>
+
+      <div class="ribbon">水滴（雫）与当期活动加成</div>
+      <div class="box ${wdUrgent ? 'accent-gold' : 'accent-cyan'}">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <strong style="color:${wdUrgent ? '#ffd369' : '#8ed0ff'};">${wdUrgent ? '[水滴即将到期]' : '[水滴生效中]'} ${esc(wd.buffs)}</strong>
+          <span id="wdCountdown" style="font-weight:700;color:${wdUrgent ? '#ff9494' : '#e5c372'};">${formatCountdown(remainMs)}</span>
+        </div>
+        <div class="vbar"><div class="vbar-fill" style="width:${pct}%;background:${wdUrgent ? '#e65252' : '#c8a252'};"></div></div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px;font-size:10.5px;color:var(--text-muted);">
+          <span>直达 ショップ → 軌跡の雫 续开 2 小时</span>
+          <button class="btn btn-sm btn-gold" data-nav-route="shop/exchange/trajectory">直达水滴页 ↗</button>
+        </div>
+      </div>
+
+      <div class="box">${eventsHtml}</div>
+
+      <div class="ribbon">日 / 周 / 月待办与未确认副本（距 04:00 剩 <span id="resetClock">${timeToJstReset()}</span>）</div>
+      <div class="box accent-cyan">
+        ${tasksHtml}
+        <div style="margin-top:8px;font-size:10.5px;color:var(--text-muted);">
+          说明：点右侧「直达↗」立刻让浏览器跳到对应游戏页；点左侧方框打勾即可手动销项。
+        </div>
+      </div>
+
+      <div class="box dashed-gold" style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+        <div style="font-size:11px;color:var(--text-gold);">
+          宝晶石：<strong>${Number(state.crystals || 0).toLocaleString()}</strong> ｜ 攒井：${state.sparkDraws || 0}/300
+        </div>
+        <a class="btn btn-sm btn-gold" href="${esc(settings.guideSiteUrl || CAT.guideSiteUrl)}" target="_blank" rel="noopener">2026攻略站 ↗</a>
+      </div>
+    `;
+  }
+
+  // ── Tab 2: 六属体检（选属性＝选做，未设不显示！）──
+  function renderElements() {
+    const selected = Array.isArray(settings.selectedElements) ? settings.selectedElements : [];
+    const selectedEls = CAT.elements.filter(e => selected.includes(e.key));
+
+    let optionalBarHtml = '';
+    if (selected.length === 0) {
+      optionalBarHtml = `
+        <div class="box dashed-gold" style="text-align:center;">
+          <button id="toggleElPickerBtn" class="btn btn-gold btn-block">+ 设定主攻强化属性（选做 · 不设则不展示专属路线）</button>
+          ${showElementPicker ? renderElementPickerChips(selected) : ''}
+        </div>
+      `;
+    } else {
+      const roadmapsHtml = selectedEls.map(el => `
+        <div class="box" style="border-left:3px solid ${el.color};">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span class="gbf-art" style="font-size:13px;color:${el.color};">[${el.name}] ${esc(el.plan.priority)}</span>
+            <button class="btn btn-sm" data-track-el="${el.key}">追踪缺口</button>
+          </div>
+          <div style="margin-top:6px;font-size:11px;">
+            <div>• <strong>贤者：</strong>${el.plan.evokers.map(x => `${entitySpan(x.entityKey, x.name)}（${esc(x.note)}）`).join(' → ')}</div>
+            <div style="margin-top:3px;">• <strong>天人：</strong>${el.plan.eternals.map(x => `${entitySpan(x.entityKey, x.name)}（${esc(x.note)}）`).join(' / ')}</div>
+            <div style="margin-top:3px;">• <strong>武器：</strong>${el.plan.weapons.map(x => `${entitySpan(x.entityKey, x.name)}（${esc(x.note)}）`).join(' → ')}</div>
+          </div>
+          ${provenanceHtml(el.plan.source)}
+        </div>
+      `).join('');
+
+      optionalBarHtml = `
+        <div class="box accent-gold">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+            <span>当前主攻：<strong style="color:var(--text-gold);">${selectedEls.map(e => e.name).join(' + ')}</strong></span>
+            <div style="display:flex;gap:5px;">
+              <button id="toggleElPickerBtn" class="btn btn-sm">+ 增减</button>
+              <button id="clearElPlanBtn" class="btn btn-sm">✕ 清除恢复极简</button>
+            </div>
+          </div>
+          ${showElementPicker ? renderElementPickerChips(selected) : ''}
+        </div>
+        <div class="ribbon">已选主攻合并路线（选做：点清除即隐藏）</div>
+        ${roadmapsHtml}
+      `;
+    }
+
+    const matrixHtml = CAT.elements.map(el => `
+      <div class="el-tile" style="border-left:3px solid ${el.color};">
+        <div class="el-head">
+          <span>${entitySpan(el.entityKey, el.name)}</span>
+          <strong style="color:${el.color};">${el.score}/100</strong>
+        </div>
+        <div class="vbar"><div class="vbar-fill" style="width:${el.score}%;background:${el.color};"></div></div>
+        <div class="el-sub">${esc(el.m3)}</div>
+        <div class="el-sub">${esc(el.opus)}</div>
+      </div>
+    `).join('');
+
+    const coreWeapHtml = CAT.coreWeapons.map(w => `
+      <div style="display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid rgba(43,61,87,0.45);">
+        <span>${entitySpan(w.entityKey, w.name)}</span>
+        <span style="color:${w.ok ? '#7af0b3' : '#e5c372'};font-weight:600;">${esc(w.status)}</span>
+      </div>
+    `).join('');
+
+    return `
+      ${optionalBarHtml}
+      <div class="ribbon">六属五维战力矩阵（悬浮实体名查看游戏实图）</div>
+      <div class="el-grid">${matrixHtml}</div>
+      <div class="ribbon">巴武 / U武 / 终末法武 / 真化龙武 制作进度</div>
+      <div class="box">${coreWeapHtml}</div>
+    `;
+  }
+
+  function renderElementPickerChips(selected) {
+    return `<div class="el-chip-row">${CAT.elements.map(el => `
+      <button class="el-chip ${selected.includes(el.key) ? 'selected' : ''}" data-pick-el="${el.key}" style="border-left:3px solid ${el.color};">${el.name}</button>
+    `).join('')}</div>`;
+  }
+
+  // ── Tab 3: 材料缺口（平常极简 · 长按 0.5 秒弹最值刷点与溯源配队）──
+  function renderMaterials() {
+    const goal = CAT.goals[settings.activeGoalId] || CAT.goals.haaselia_flb;
+    const inv = state.materialInventory || {};
+    const switchBtns = Object.values(CAT.goals).map(g => `
+      <button class="btn btn-sm ${g.id === goal.id ? 'btn-gold' : ''}" data-goal-id="${g.id}">${esc(g.title.split('（')[0].replace(/.*·\s*/, ''))}</button>
+    `).join('');
+
+    const matRows = goal.materials.map((m, idx) => {
+      const have = Number(inv[m.id] ?? 0);
+      const gap = Math.max(0, m.need - have);
+      return `
+        <div class="mat-row" data-longpress-mat="${esc(m.id)}" title="长按 0.5 秒查看最值刷点与 Box 匹配速刷配队">
+          <div class="mat-hold-fill"></div>
+          <div style="position:relative;z-index:1;">
+            <span style="color:var(--text-muted);margin-right:4px;">${idx + 1}.</span>
+            ${entitySpan(m.entityKey, m.name)}
+          </div>
+          <div style="position:relative;z-index:1;display:flex;align-items:center;gap:8px;">
+            <span style="color:var(--text-muted);font-size:11px;">${have} / ${m.need}</span>
+            <span class="mat-gap ${gap === 0 ? 'ok' : ''}">${gap === 0 ? '[已齐 ✓]' : `[缺 ${gap}]`}</span>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    return `
+      <div class="ribbon">当前追踪制作目标（可切换）</div>
+      <div class="box accent-cyan" style="display:flex;gap:10px;align-items:center;">
+        <img src="${assetUrl(goal.icon)}" style="width:52px;height:52px;border:1px solid var(--border-gold);object-fit:cover;" alt="" />
+        <div style="flex:1;">
+          <div style="font-size:13px;">${entitySpan(goal.entityKey, goal.title)}</div>
+          <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:6px;">${switchBtns}</div>
+        </div>
+      </div>
+
+      <div class="ribbon">当前缺口材料清单（平常极简 · 长按查最值刷点）</div>
+      <div class="box" style="padding:2px 0;">${matRows}</div>
+
+      <div class="box dashed-gold" style="font-size:11px;color:var(--text-gold);">
+        • 不知道哪个材料怎么刷？<strong>【鼠标左键长按该行 0.5 秒】</strong>即弹最值刷点与按仓库 Box 匹配的速刷配队（全部带溯源链接 ↗）！<br/>
+        • 打开一次游戏 <button class="btn btn-sm" data-nav-route="item">素材页 /#item ↗</button> 即可自动同步你的真实材料数量。
+      </div>
+    `;
+  }
+
+  // ── Tab 4: 真实仓库检索 + 68 Boss / 225 套配队真实 Box 匹配！──
+  function renderInventory() {
+    const inv = state.inventory || { chars: {}, weapons: {}, summons: {}, materials: {} };
+    const charCnt = Object.keys(inv.chars || {}).length;
+    const weapCnt = Object.keys(inv.weapons || {}).length;
+    const summCnt = Object.keys(inv.summons || {}).length;
+    const matCnt = Object.keys(inv.materials || {}).length;
+    const ownedSet = new Set(Object.keys(inv.chars || {}));
+    const q = invQuery.trim().toLowerCase();
+
+    let listHtml = '';
+
+    if (invSubTab === 'chars') {
+      // 合并：已真实采集的角色 + 图鉴 271 核心角色（可搜索并手动点选标记）
+      const merged = new Map();
+      for (const [id, c] of Object.entries(IDX.charDict || {})) {
+        merged.set(id, { id, name: c.zh || c.en, en: c.en, gw: c.gw || '', owned: ownedSet.has(id), live: Boolean(inv.chars[id]?.live), level: inv.chars[id]?.level || '' });
+      }
+      for (const [id, c] of Object.entries(inv.chars || {})) {
+        const prev = merged.get(id);
+        merged.set(id, {
+          id,
+          name: prev?.name || c.name || id,
+          en: prev?.en || c.name || '',
+          el: c.el || '',
+          gw: prev?.gw || '',
+          owned: true,
+          live: Boolean(c.live),
+          level: c.level || ''
+        });
+      }
+      let rows = Array.from(merged.values());
+      if (invOnlyOwned) rows = rows.filter(r => r.owned);
+      if (invElement !== 'all') rows = rows.filter(r => !r.el || r.el === invElement);
+      if (q) rows = rows.filter(r => `${r.name} ${r.en} ${r.id}`.toLowerCase().includes(q));
+      rows.sort((a, b) => Number(b.owned) - Number(a.owned) || (parseFloat(b.gw || 0) - parseFloat(a.gw || 0)));
+
+      listHtml = rows.slice(0, 60).map(r => {
+        const icon = gbfCdnIcon('char', r.id);
+        const liveRec = inv.chars[r.id] || {};
+        const uncapRoute = liveRec.userNpcId ? `evolution/npc/confirm/${liveRec.userNpcId}` : 'evolution/npc/base';
+        return `
+          <div class="inv-row">
+            <img class="inv-thumb" src="${icon}" onerror="this.src='${assetUrl('assets/icon-48.png')}'" alt="" />
+            <div style="flex:1;min-width:0;">
+              <div>${dynamicHoverSpan({ kind: '角色', id: r.id, name: r.name, sub: `${r.gw ? 'GW ' + r.gw : 'ID ' + r.id}${r.level ? ' · Lv' + r.level : ''}`, desc: r.en, icon })}</div>
+              <div style="font-size:10px;color:var(--text-muted);">${esc(r.en)} ${r.gw ? `· GW ${esc(r.gw)}` : ''} ${r.live ? '· 真实同步✓' : ''}</div>
+            </div>
+            <div style="display:flex;gap:4px;">
+              ${r.owned ? `<button class="btn btn-sm" data-nav-route="${esc(uncapRoute)}" title="直达该角色的上限解放（突破等级）页面">突破↗</button>` : ''}
+              <button class="btn btn-sm ${r.owned ? 'btn-gold' : ''}" data-manual-char="${esc(r.id)}" data-char-name="${esc(r.name)}">${r.owned ? '✓ 已持有' : '+ 标记'}</button>
+            </div>
+          </div>
+        `;
+      }).join('') || `<div class="box" style="color:var(--text-muted);text-align:center;">没有匹配的角色</div>`;
+    } else if (invSubTab === 'weapons') {
+      let rows = Object.values(inv.weapons || {});
+      if (invElement !== 'all') rows = rows.filter(r => r.el === invElement);
+      if (q) rows = rows.filter(r => `${r.name} ${r.id}`.toLowerCase().includes(q));
+      listHtml = rows.length > 0
+        ? rows.slice(0, 80).map(w => {
+            const icon = gbfCdnIcon('weapon', w.id);
+            return `
+              <div class="inv-row">
+                <img class="inv-thumb" src="${icon}" onerror="this.src='${assetUrl('assets/icon-48.png')}'" alt="" />
+                <div style="flex:1;">
+                  <div>${dynamicHoverSpan({ kind: '武器', id: w.id, name: w.name, sub: `Lv${w.level} · SLv${w.skillLevel} · ${w.uncap}★`, desc: `武器ID: ${w.id}`, icon })}</div>
+                  <div style="font-size:10px;color:var(--text-muted);">Lv${w.level} ｜ 技等 SLv${w.skillLevel} ｜ 突破 ${w.uncap}★</div>
+                </div>
+              </div>
+            `;
+          }).join('')
+        : `<div class="box dashed-gold" style="text-align:center;font-size:11px;">
+             尚未采集到武器仓库数据。<br/>点上方 <strong>[去录武器 /#list/weapon ↗]</strong> 打开游戏武器页，页面加载完成即自动 1 秒被动录入！
+           </div>`;
+    } else if (invSubTab === 'summons') {
+      let rows = Object.values(inv.summons || {});
+      if (invElement !== 'all') rows = rows.filter(r => r.el === invElement);
+      if (q) rows = rows.filter(r => `${r.name} ${r.id}`.toLowerCase().includes(q));
+      listHtml = rows.length > 0
+        ? rows.slice(0, 80).map(sm => {
+            const icon = gbfCdnIcon('summon', sm.id);
+            return `
+              <div class="inv-row">
+                <img class="inv-thumb" src="${icon}" onerror="this.src='${assetUrl('assets/icon-48.png')}'" alt="" />
+                <div style="flex:1;">
+                  <div>${dynamicHoverSpan({ kind: '召唤石', id: sm.id, name: sm.name, sub: `Lv${sm.level} · ${sm.uncap}★`, desc: `召唤ID: ${sm.id}`, icon })}</div>
+                  <div style="font-size:10px;color:var(--text-muted);">Lv${sm.level} ｜ 突破 ${sm.uncap}★</div>
+                </div>
+              </div>
+            `;
+          }).join('')
+        : `<div class="box dashed-gold" style="text-align:center;font-size:11px;">
+             尚未采集到召唤石数据。<br/>点上方 <strong>[去录召唤 /#list/summon ↗]</strong> 打开召唤石页即自动录入！
+           </div>`;
+    } else if (invSubTab === 'materials') {
+      let rows = Object.values(inv.materials || {});
+      if (q) rows = rows.filter(r => `${r.name} ${r.id}`.toLowerCase().includes(q));
+      rows.sort((a, b) => b.num - a.num);
+      listHtml = rows.length > 0
+        ? rows.slice(0, 80).map(m => {
+            const icon = gbfCdnIcon('item', m.id);
+            return `
+              <div class="inv-row">
+                <img class="inv-thumb" src="${icon}" onerror="this.src='${assetUrl('assets/icon-48.png')}'" alt="" />
+                <div style="flex:1;">${dynamicHoverSpan({ kind: '材料', id: m.id, name: m.name, sub: `当前持有 ${m.num}`, desc: `道具ID: ${m.id}`, icon })}</div>
+                <strong style="color:var(--text-gold);">× ${m.num}</strong>
+              </div>
+            `;
+          }).join('')
+        : `<div class="box dashed-gold" style="text-align:center;font-size:11px;">
+             尚未采集到材料库存。<br/>点上方 <strong>[去录材料 /#item ↗]</strong> 打开游戏道具/素材页即自动同步！
+           </div>`;
+    } else if (invSubTab === 'teams') {
+      // 按玩家真实仓库匹配全部 68 Boss × 225 套可溯源攻略站配队！
+      const flatSetups = [];
+      for (const b of IDX.bosses || []) {
+        for (const s of b.setups || []) {
+          if (invElement !== 'all' && s.el && s.el !== invElement) continue;
+          const hay = `${b.zh} ${b.en} ${b.group} ${s.title} ${s.chars.map(c => c.name + ' ' + c.orig).join(' ')}`.toLowerCase();
+          if (q && !hay.includes(q)) continue;
+          const trackable = s.chars.filter(c => c.id);
+          const hit = trackable.filter(c => ownedSet.has(c.id)).length;
+          const total = trackable.length || s.chars.length;
+          flatSetups.push({ boss: b, setup: s, hit, total, ratio: total ? hit / total : 0 });
+        }
+      }
+      flatSetups.sort((a, b) => b.ratio - a.ratio || b.hit - a.hit);
+
+      listHtml = flatSetups.slice(0, 30).map(({ boss, setup, hit, total }) => {
+        const full = total > 0 && hit === total;
+        const bossIcon = boss.iconFile ? assetUrl(`assets/icons/${boss.iconFile}`) : assetUrl('assets/icon-48.png');
+        return `
+          <div class="box ${full ? 'accent-green' : 'accent-cyan'}">
+            <div style="display:flex;gap:8px;align-items:flex-start;">
+              <img class="inv-thumb" src="${bossIcon}" onerror="this.src='${assetUrl('assets/icon-48.png')}'" alt="" />
+              <div style="flex:1;min-width:0;">
+                <div style="font-size:11.5px;font-weight:700;color:${full ? '#7af0b3' : 'var(--text-gold)'};">
+                  [${hit}/${total} ${full ? '齐活可直接抄' : `缺 ${total - hit}`}] ${dynamicHoverSpan({ kind: 'Boss', id: boss.id, name: boss.zh, sub: boss.group, desc: boss.en, icon: bossIcon })}
+                </div>
+                <div style="font-size:11px;margin-top:2px;">${esc(setup.title)}</div>
+                <div style="margin-top:4px;display:flex;flex-wrap:wrap;gap:5px;font-size:10.5px;">
+                  ${setup.chars.map(c => {
+                    const has = c.id && ownedSet.has(c.id);
+                    const cIcon = c.id ? gbfCdnIcon('char', c.id) : assetUrl('assets/icon-48.png');
+                    return `<span>${dynamicHoverSpan({ kind: '角色', id: c.id, name: c.name, sub: has ? '仓库已持有 ✓' : '暂未持有', desc: c.orig, icon: cIcon })}<span style="color:${has ? '#7af0b3' : '#ff8a8a'};">${has ? '✓' : '(缺)'}</span></span>`;
+                  }).join(' ')}
+                </div>
+              </div>
+            </div>
+            ${provenanceHtml(setup.source)}
+          </div>
+        `;
+      }).join('') || `<div class="box" style="color:var(--text-muted);text-align:center;">未找到匹配配队，换个 Boss 关键词试试（如：火M3 / 天元 / 六龙 / 极巴）</div>`;
+    }
+
+    return `
+      <div class="box accent-gold" style="padding:8px 10px;">
+        <div style="display:flex;justify-content:space-between;font-size:11px;">
+          <span>真实采集：角色 <strong>${charCnt}</strong> ｜ 武器 <strong>${weapCnt}</strong> ｜ 召唤 <strong>${summCnt}</strong> ｜ 材料 <strong>${matCnt}</strong></span>
+        </div>
+        <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:6px;">
+          <button class="btn btn-sm btn-gold" data-nav-route="list">去录角色↗</button>
+          <button class="btn btn-sm" data-nav-route="list/weapon">去录武器↗</button>
+          <button class="btn btn-sm" data-nav-route="list/summon">去录召唤↗</button>
+          <button class="btn btn-sm" data-nav-route="item">去录材料↗</button>
+        </div>
+      </div>
+
+      <div class="seg-group" style="display:grid;grid-template-columns:repeat(5,1fr);">
+        <button class="seg-btn ${invSubTab === 'chars' ? 'active' : ''}" data-inv-tab="chars">角色</button>
+        <button class="seg-btn ${invSubTab === 'weapons' ? 'active' : ''}" data-inv-tab="weapons">武器</button>
+        <button class="seg-btn ${invSubTab === 'summons' ? 'active' : ''}" data-inv-tab="summons">召唤</button>
+        <button class="seg-btn ${invSubTab === 'materials' ? 'active' : ''}" data-inv-tab="materials">材料</button>
+        <button class="seg-btn ${invSubTab === 'teams' ? 'active' : ''}" data-inv-tab="teams">配队225</button>
+      </div>
+
+      <div style="display:flex;gap:6px;">
+        <input id="invSearchInput" class="search-input" type="text" value="${esc(invQuery)}" placeholder="${invSubTab === 'teams' ? '搜 Boss / 配队 / 角色（如：天元、火M3、极巴）...' : '搜中文/日文/英文名或 ID...'}" />
+        ${invSubTab === 'chars' ? `<button id="invOwnedFilterBtn" class="btn btn-sm ${invOnlyOwned ? 'btn-gold' : ''}" style="white-space:nowrap;">${invOnlyOwned ? '仅已持有✓' : '全部角色'}</button>` : ''}
+      </div>
+
+      <div class="el-chip-row" style="margin-top:0;">
+        ${[['all', '全'], ['fire', '火'], ['water', '水'], ['earth', '土'], ['wind', '风'], ['light', '光'], ['dark', '暗']].map(([k, l]) =>
+          `<button class="el-chip ${invElement === k ? 'selected' : ''}" data-inv-el="${k}" style="padding:2px 7px;">${l}</button>`
+        ).join('')}
+      </div>
+
+      <div class="inv-grid">${listHtml}</div>
+    `;
+  }
+
+  // ── Tab 5: 统一设置与汉化中心（合并原小弹窗所有选项）──
+  function renderSettings() {
+    const blh = state.blhxfyDetected;
+    const badgeMode = settings.imageBadgeMode || 'native_badge';
+    const placement = settings.imageBadgePlacement || 'bottom';
+
+    return `
+      <div class="ribbon">实时汉化状态 & 2026 缺漏补翻</div>
+      <div class="box accent-green">
+        <div style="font-size:11px;margin-bottom:6px;">
+          <strong>[探测结果]</strong> ${blh ? '<span style="color:#7af0b3;">已装 BLHXFY → 自动切为「仅 2026 补漏模式」✓</span>' : '<span style="color:#ffd369;">未检测到 BLHXFY → 已开启「内置基础界面汉化 + 2026 补漏」✓</span>'}
+        </div>
+        <div style="font-size:10.5px;color:#8ed0ff;margin-bottom:6px;">
+          当前游戏页实时生效：已汉化 <strong>${state.lastTextTranslatedCount || 0}</strong> 处文本 ｜ 已贴 <strong>${state.lastBadgeAppliedCount || 0}</strong> 个原风中文角标
+        </div>
+        <div class="setting-row">
+          <span>文本汉化/补漏总开关</span>
+          <div class="seg-group">
+            <button class="seg-btn ${settings.translationEnabled ? 'active' : ''}" data-set-trans="on">开启</button>
+            <button class="seg-btn ${!settings.translationEnabled ? 'active' : ''}" data-set-trans="off">关闭</button>
+          </div>
+        </div>
+        <button id="forceRescanBtn" class="btn btn-sm btn-gold btn-block" style="margin-top:6px;">立即重新扫描并汉化当前游戏页</button>
+      </div>
+
+      <div class="ribbon">游戏内高频图片 · 原风中文角标</div>
+      <div class="box accent-cyan">
+        <div class="setting-row">
+          <span>图片汉化模式</span>
+          <div class="seg-group">
+            <button class="seg-btn ${badgeMode === 'native_badge' ? 'active' : ''}" data-badge-mode="native_badge">原风角标(推荐)</button>
+            <button class="seg-btn ${badgeMode === 'local_replace' ? 'active' : ''}" data-badge-mode="local_replace">本地替图</button>
+            <button class="seg-btn ${badgeMode === 'off' ? 'active' : ''}" data-badge-mode="off">关闭</button>
+          </div>
+        </div>
+        <div class="setting-row">
+          <span>原风角标位置</span>
+          <div class="seg-group">
+            <button class="seg-btn ${placement === 'bottom' ? 'active' : ''}" data-badge-pos="bottom">底部原风铭牌</button>
+            <button class="seg-btn ${placement === 'center' ? 'active' : ''}" data-badge-pos="center">居中原风覆字</button>
+          </div>
+        </div>
+        <div class="badge-preview-stage">
+          <div class="preview-tile"><div class="preview-tile-lbl">原日文按钮</div><div class="mock-diamond">クエスト</div></div>
+          <div class="preview-tile"><div class="preview-tile-lbl">底部原风铭牌</div><div class="mock-diamond">クエスト<div class="mock-native-badge">任务</div></div></div>
+          <div class="preview-tile"><div class="preview-tile-lbl">居中原风覆字</div><div class="mock-diamond">クエスト<div class="mock-native-badge center">任 务</div></div></div>
+        </div>
+      </div>
+
+      <div class="ribbon">窗口显示 · 透明度 · 情境卡池</div>
+      <div class="box">
+        <div class="setting-row">
+          <span>面板不透明度</span>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <input id="opacitySlider" type="range" min="55" max="100" value="${Math.round((settings.panelOpacity ?? 0.96) * 100)}" />
+            <span id="opacityVal" style="width:34px;text-align:right;">${Math.round((settings.panelOpacity ?? 0.96) * 100)}%</span>
+          </div>
+        </div>
+        <div class="setting-row">
+          <span>进入 /#gacha 卡池页自动滑出评估弹窗</span>
+          <div class="seg-group">
+            <button class="seg-btn ${settings.inGameGachaPopup ? 'active' : ''}" data-gacha-pop="on">开启</button>
+            <button class="seg-btn ${!settings.inGameGachaPopup ? 'active' : ''}" data-gacha-pop="off">关闭</button>
+          </div>
+        </div>
+        <div style="display:flex;gap:6px;margin-top:8px;">
+          <button id="settingsMiniBtn" class="btn" style="flex:1;">切换为 2 行迷你窗口</button>
+          <button id="previewGachaBtn" class="btn btn-gold" style="flex:1;">预览卡池评估弹窗</button>
+        </div>
+        <div style="display:flex;gap:6px;margin-top:6px;">
+          <button id="syncCloudBtn" class="btn btn-block">同步 GitHub 攻略站快照（${esc(state.cloudSync?.lastSyncedAt || '2026-12-26')}）</button>
+        </div>
+      </div>
+    `;
+  }
+
+  // ── 可点击的右上角红色「待确认明细抽屉」──
+  function openPendingDrawer() {
+    const entries = Object.entries(state.tasks || {});
+    const unconfirmed = entries.filter(([, t]) => !t.done);
+    const html = unconfirmed.length > 0
+      ? `
+        <div class="box dashed-gold" style="font-size:11px;color:var(--text-gold);">
+          下方列出当前全部 <strong>${unconfirmed.length} 项待确认事项</strong>（包括每日/每周/每月待办与未确认副本）。点「直达↗」立刻跳游戏页，点勾选框即可消掉红标！
+        </div>
+        <div class="box">
+          ${unconfirmed.map(([id, t]) => `
+            <div class="task-row">
+              <div class="task-left" data-toggle-task="${esc(id)}">
+                <span class="task-check"></span>
+                <span>${esc(t.label)}</span>
+              </div>
+              <div style="display:flex;align-items:center;gap:6px;">
+                <span class="task-reward">${esc(t.reward)}</span>
+                <button class="btn btn-sm btn-gold" data-nav-route="${esc(t.route || 'mypage')}">直达↗</button>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      `
+      : `<div class="box accent-green" style="text-align:center;color:#7af0b3;">今日全部待办与未确认副本已清空 ✓</div>`;
+    openDrawer(`待确认明细清单（共 ${unconfirmed.length} 项）`, html);
+  }
+
+  // ── 长按材料浮层 —— 最值刷点 & 按真实仓库 Box 匹配配队 ──
+  function openLongPressMaterialDrawer(matId) {
+    const guide = CAT.farmingGuides[matId] || CAT.farmingGuides._default;
+    const owned = new Set(Object.keys(state.inventory?.chars || {}));
+
+    const spotsHtml = guide.spots.map(sp => `
+      <div class="box accent-${sp.accent}">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+          <strong style="color:var(--text-gold);">[${esc(sp.tag)}]</strong>
+          <span style="font-size:11px;">${entitySpan(sp.entityKey, sp.quest)}</span>
+        </div>
+        <div style="margin-top:5px;font-size:11px;color:#dce6f2;">${esc(sp.detail)}</div>
+        ${provenanceHtml(sp.source)}
+      </div>
+    `).join('');
+
+    const rankedTeams = guide.teams.map(t => {
+      const hit = t.requiredCharIds.filter(id => owned.has(id)).length;
+      const total = t.requiredCharIds.length;
+      return { ...t, hit, total, ratio: total ? hit / total : 1 };
+    }).sort((a, b) => b.ratio - a.ratio);
+
+    const teamsHtml = rankedTeams.map(t => {
+      const full = t.hit === t.total;
+      const bossEnt = CAT.entities[t.bossEntity];
+      return `
+        <div class="box ${full ? 'accent-green' : 'accent-cyan'}">
+          <div style="display:flex;gap:10px;align-items:flex-start;">
+            ${bossEnt ? `<img src="${assetUrl(bossEnt.icon)}" style="width:44px;height:44px;border:1px solid var(--border-gold);object-fit:cover;" alt="" />` : ''}
+            <div style="flex:1;">
+              <div style="font-weight:700;color:${full ? '#7af0b3' : '#8ed0ff'};">[${t.hit}/${t.total} ${full ? '齐活' : `缺 ${t.total - t.hit}`}] ${esc(t.title)}</div>
+              <div style="font-size:10.5px;color:var(--text-muted);margin-top:3px;">主角：${esc(t.job)} ｜ ${esc(t.time)}</div>
+              <div style="margin-top:5px;display:flex;flex-wrap:wrap;gap:6px;">
+                ${t.chars.map(c => `<span>${entitySpan(c.entityKey, c.name)}${owned.has(c.id) ? '<span style="color:#7af0b3;">✓</span>' : '<span style="color:#ff8080;">(缺)</span>'}</span>`).join(' ')}
+              </div>
+              <div style="margin-top:5px;font-size:11px;color:#dce6f2;">${esc(t.altNote)}</div>
+            </div>
+          </div>
+          ${provenanceHtml(t.source)}
+        </div>
+      `;
+    }).join('');
+
+    openDrawer(`长按触发 · ${guide.materialName} 最值刷点 & 溯源配队`, `
+      <div class="ribbon">最值刷点排行（全链路可溯源）</div>
+      ${spotsHtml}
+      <div class="ribbon">按你仓库 Box 匹配排序的速刷配队</div>
+      ${teamsHtml}
+    `);
+  }
+
+  function openGachaEvalDrawer() {
+    const owned = new Set(Object.keys(state.inventory?.chars || {}));
+    const selectedEls = settings.selectedElements || [];
+    const cardsHtml = CAT.gachaPoolCatalog.map(item => {
+      const has = owned.has(item.id);
+      const bonus = selectedEls.includes(item.element) ? 8 : 0;
+      const fit = has ? 10 : Math.min(99, item.roleWeight + bonus);
+      const verdict = has ? '已持有 · 跳过' : fit >= 88 ? `强推 · 契合度 ${fit}%` : `建议观望 · 契合度 ${fit}%`;
+      const accent = has ? 'purple' : fit >= 88 ? 'green' : 'gold';
+      const ent = CAT.entities[item.entityKey];
+      return `
+        <div class="box accent-${accent}" style="display:flex;gap:10px;align-items:flex-start;">
+          ${ent ? `<img src="${assetUrl(ent.icon)}" style="width:52px;height:52px;border:1px solid var(--border-gold);object-fit:cover;" alt="" />` : ''}
+          <div style="flex:1;">
+            <div style="font-weight:700;color:${fit >= 88 && !has ? '#7af0b3' : 'var(--text-gold)'};">[${verdict}] ${entitySpan(item.entityKey, item.name)}</div>
+            <div style="font-size:11px;color:var(--text-muted);margin-top:3px;">评分：GW ${item.gwScore.toFixed(1)} ｜ 仓库状态：${has ? '已持有 ✓' : '未持有'}</div>
+            <div style="font-size:11px;margin-top:4px;">${esc(item.reason)}</div>
+            ${provenanceHtml(item.source)}
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    openDrawer('[情境触发] 卡池评估 · 仅进 /#gacha 自动弹出', `
+      <div class="box" style="display:flex;justify-content:space-between;align-items:center;">
+        <span style="color:#7af0b3;font-weight:700;">● ${esc(state.gachaContext?.rate || '6% FLASH / 复刻池')}</span>
+        <span style="color:var(--text-gold);">攒井：${state.sparkDraws || 0} / 300 抽</span>
+      </div>
+      ${cardsHtml}
+      <div class="box dashed-gold">
+        <button id="copyBoxPromptBtn" class="btn btn-gold btn-block">一键复制「当前卡池 + 真实仓库 Box」结构化 Prompt</button>
+      </div>
+    `);
+
+    const copyBtn = $('#copyBoxPromptBtn');
+    if (copyBtn) {
+      copyBtn.addEventListener('click', async () => {
+        const ownedList = Object.values(state.inventory?.chars || {}).map(c => c.name || c.id).slice(0, 60).join('、');
+        const prompt = `【GBF 2026 抽卡/下井决策咨询】\n- 当前卡池：${state.gachaContext?.rate || '6% FLASH'}\n- 资源：宝晶石 ${state.crystals || 0}（约 ${state.sparkDraws || 0}/300 抽）\n- 主攻属性：${(settings.selectedElements || []).join('+') || '未锁单属'}\n- 已持有角色：${ownedList || '暂未录入'}\n请直接给出「是否下井 / 井谁 / 理由」三点结论。`;
+        await navigator.clipboard.writeText(prompt);
+        copyBtn.textContent = '✓ 已复制！可直接粘贴到 Gemini / DeepSeek';
+      });
+    }
+  }
+
+  function openDrawer(title, bodyHtml) {
+    $('#drawerTitle').textContent = title;
+    $('#drawerBody').innerHTML = bodyHtml;
+    $('#drawerOverlay').classList.add('open');
+    bindDynamicEvents($('#drawerBody'));
+  }
+
+  function closeDrawer() {
+    $('#drawerOverlay').classList.remove('open');
+  }
+
+  // ── 鼠标悬浮实图预览卡片（支持静态图鉴实体 + 仓库动态全部角色/武器/召唤/材料！）──
+  function initHoverPreviewEngine() {
+    const card = $('#hoverCard');
+    const iconEl = $('#hoverIcon');
+    const tagEl = $('#hoverTag');
+    const nameEl = $('#hoverName');
+    const enEl = $('#hoverEn');
+    const descEl = $('#hoverDesc');
+    const srcEl = $('#hoverSrc');
+
+    function positionCard(e) {
+      const pad = 10;
+      const cw = 288;
+      const ch = card.offsetHeight || 150;
+      let left = e.clientX + 12;
+      let top = e.clientY + 14;
+      if (left + cw > window.innerWidth - pad) left = Math.max(pad, window.innerWidth - cw - pad);
+      if (top + ch > window.innerHeight - pad) top = Math.max(pad, e.clientY - ch - 12);
+      card.style.left = `${left}px`;
+      card.style.top = `${top}px`;
+    }
+
+    document.addEventListener('mouseover', (e) => {
+      const ref = e.target.closest('.entity-ref');
+      if (!ref) return;
+      if (ref.dataset.entity && CAT.entities[ref.dataset.entity]) {
+        const ent = CAT.entities[ref.dataset.entity];
+        iconEl.src = assetUrl(ent.icon);
+        tagEl.textContent = `${ent.type} · ${ent.element} · ${ent.rating}`;
+        nameEl.textContent = ent.name;
+        enEl.textContent = ent.en || '';
+        descEl.textContent = ent.summary || '';
+        srcEl.textContent = ent.source ? `溯源：${ent.source.site} (${ent.source.date})` : '';
+      } else if (ref.dataset.dynName) {
+        iconEl.src = ref.dataset.dynIcon || assetUrl('assets/icon-48.png');
+        tagEl.textContent = `${ref.dataset.dynKind || '图鉴'} · ${ref.dataset.dynSub || ''}`;
+        nameEl.textContent = ref.dataset.dynName;
+        enEl.textContent = '';
+        descEl.textContent = ref.dataset.dynDesc || '';
+        srcEl.textContent = '';
+      } else {
+        return;
+      }
+      card.classList.add('visible');
+      positionCard(e);
+    });
+
+    document.addEventListener('mousemove', (e) => {
+      if (card.classList.contains('visible')) positionCard(e);
+    });
+
+    document.addEventListener('mouseout', (e) => {
+      const ref = e.target.closest('.entity-ref');
+      if (!ref) return;
+      if (!ref.contains(e.relatedTarget)) card.classList.remove('visible');
+    });
+  }
+
+  function bindDynamicEvents(root) {
+    root.querySelectorAll('[data-toggle-task]').forEach(el => {
+      el.addEventListener('click', async () => {
+        const res = await sendMsg({ type: 'TOGGLE_TASK', taskId: el.dataset.toggleTask });
+        if (res.ok && res.state) {
+          state = res.state;
+          render();
+          if ($('#drawerOverlay').classList.contains('open')) openPendingDrawer();
+        }
+      });
+    });
+
+    root.querySelectorAll('[data-nav-route]').forEach(el => {
+      el.addEventListener('click', async () => {
+        const res = await sendMsg({ type: 'NAVIGATE_GAME_ROUTE', route: el.dataset.navRoute });
+        if (!res.ok) {
+          const old = el.textContent;
+          el.textContent = '请先开游戏';
+          setTimeout(() => { el.textContent = old; }, 1200);
+        }
+      });
+    });
+
+    const pickerBtn = root.querySelector('#toggleElPickerBtn');
+    if (pickerBtn) pickerBtn.addEventListener('click', () => { showElementPicker = !showElementPicker; render(); });
+    const clearBtn = root.querySelector('#clearElPlanBtn');
+    if (clearBtn) {
+      clearBtn.addEventListener('click', async () => {
+        showElementPicker = false;
+        const res = await sendMsg({ type: 'UPDATE_SETTINGS', patch: { selectedElements: [] } });
+        if (res.ok) { settings = res.settings; render(); }
+      });
+    }
+    root.querySelectorAll('[data-pick-el]').forEach(el => {
+      el.addEventListener('click', async () => {
+        const cur = new Set(settings.selectedElements || []);
+        if (cur.has(el.dataset.pickEl)) cur.delete(el.dataset.pickEl); else cur.add(el.dataset.pickEl);
+        const res = await sendMsg({ type: 'UPDATE_SETTINGS', patch: { selectedElements: Array.from(cur) } });
+        if (res.ok) { settings = res.settings; render(); }
+      });
+    });
+    root.querySelectorAll('[data-track-el]').forEach(el => {
+      el.addEventListener('click', async () => {
+        const map = { fire: 'alanaan_flb', water: 'haaselia_flb', dark: 'seox_150' };
+        const res = await sendMsg({ type: 'UPDATE_SETTINGS', patch: { activeGoalId: map[el.dataset.trackEl] || 'haaselia_flb' } });
+        if (res.ok) settings = res.settings;
+        activeTab = 'materials';
+        render();
+      });
+    });
+
+    root.querySelectorAll('[data-goal-id]').forEach(el => {
+      el.addEventListener('click', async () => {
+        const res = await sendMsg({ type: 'UPDATE_SETTINGS', patch: { activeGoalId: el.dataset.goalId } });
+        if (res.ok) { settings = res.settings; render(); }
+      });
+    });
+
+    root.querySelectorAll('[data-longpress-mat]').forEach(row => {
+      let timer = null;
+      const startHold = () => {
+        row.classList.add('holding');
+        timer = setTimeout(() => { row.classList.remove('holding'); openLongPressMaterialDrawer(row.dataset.longpressMat); }, 500);
+      };
+      const cancelHold = () => {
+        row.classList.remove('holding');
+        if (timer) { clearTimeout(timer); timer = null; }
+      };
+      row.addEventListener('pointerdown', startHold);
+      row.addEventListener('pointerup', cancelHold);
+      row.addEventListener('pointerleave', cancelHold);
+      row.addEventListener('pointercancel', cancelHold);
+    });
+
+    // 仓库检索交互
+    root.querySelectorAll('[data-inv-tab]').forEach(btn => {
+      btn.addEventListener('click', () => { invSubTab = btn.dataset.invTab; render(); });
+    });
+    root.querySelectorAll('[data-inv-el]').forEach(btn => {
+      btn.addEventListener('click', () => { invElement = btn.dataset.invEl; render(); });
+    });
+    const invInput = root.querySelector('#invSearchInput');
+    if (invInput) {
+      invInput.addEventListener('input', (e) => {
+        invQuery = e.target.value;
+        const pos = invInput.selectionStart;
+        render();
+        const fresh = $('#invSearchInput');
+        if (fresh) { fresh.focus(); fresh.setSelectionRange(pos, pos); }
+      });
+    }
+    const ownedBtn = root.querySelector('#invOwnedFilterBtn');
+    if (ownedBtn) ownedBtn.addEventListener('click', () => { invOnlyOwned = !invOnlyOwned; render(); });
+
+    root.querySelectorAll('[data-manual-char]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const res = await sendMsg({ type: 'TOGGLE_MANUAL_CHAR', charId: btn.dataset.manualChar, name: btn.dataset.charName });
+        if (res.ok && res.state) { state = res.state; render(); }
+      });
+    });
+
+    // 设置页交互
+    root.querySelectorAll('[data-set-trans]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const res = await sendMsg({ type: 'UPDATE_SETTINGS', patch: { translationEnabled: btn.dataset.setTrans === 'on' } });
+        if (res.ok) { settings = res.settings; render(); }
+      });
+    });
+    root.querySelectorAll('[data-badge-mode]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const res = await sendMsg({ type: 'UPDATE_SETTINGS', patch: { imageBadgeMode: btn.dataset.badgeMode } });
+        if (res.ok) { settings = res.settings; render(); }
+      });
+    });
+    root.querySelectorAll('[data-badge-pos]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const res = await sendMsg({ type: 'UPDATE_SETTINGS', patch: { imageBadgePlacement: btn.dataset.badgePos } });
+        if (res.ok) { settings = res.settings; render(); }
+      });
+    });
+    root.querySelectorAll('[data-gacha-pop]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const res = await sendMsg({ type: 'UPDATE_SETTINGS', patch: { inGameGachaPopup: btn.dataset.gachaPop === 'on' } });
+        if (res.ok) { settings = res.settings; render(); }
+      });
+    });
+
+    const slider = root.querySelector('#opacitySlider');
+    if (slider) {
+      slider.addEventListener('input', async () => {
+        const val = Number(slider.value) / 100;
+        $('#opacityVal').textContent = `${slider.value}%`;
+        settings.panelOpacity = val;
+        applyChromeAndMode();
+        await sendMsg({ type: 'UPDATE_SETTINGS', patch: { panelOpacity: val } });
+      });
+    }
+
+    const rescanBtn = root.querySelector('#forceRescanBtn');
+    if (rescanBtn) {
+      rescanBtn.addEventListener('click', async () => {
+        rescanBtn.textContent = '已触发扫描...';
+        await sendMsg({ type: 'FORCE_RESCAN' });
+        setTimeout(() => loadAll(), 500);
+      });
+    }
+    const settingsMiniBtn = root.querySelector('#settingsMiniBtn');
+    if (settingsMiniBtn) {
+      settingsMiniBtn.addEventListener('click', async () => {
+        const res = await sendMsg({ type: 'SET_MINI_MODE', mini: true });
+        if (res.ok) { settings = res.settings; applyChromeAndMode(); }
+      });
+    }
+    const previewGachaBtn = root.querySelector('#previewGachaBtn');
+    if (previewGachaBtn) previewGachaBtn.addEventListener('click', openGachaEvalDrawer);
+
+    const syncBtn = root.querySelector('#syncCloudBtn');
+    if (syncBtn) {
+      syncBtn.addEventListener('click', async () => {
+        syncBtn.textContent = '同步中...';
+        await sendMsg({ type: 'SYNC_CLOUD' });
+        await loadAll();
+      });
+    }
+  }
+
+  function render() {
+    applyChromeAndMode();
+    if (settings.miniMode) return;
+    const body = $('#panelBody');
+    if (activeTab === 'today') body.innerHTML = renderToday();
+    else if (activeTab === 'elements') body.innerHTML = renderElements();
+    else if (activeTab === 'materials') body.innerHTML = renderMaterials();
+    else if (activeTab === 'inventory') body.innerHTML = renderInventory();
+    else body.innerHTML = renderSettings();
+    bindDynamicEvents(body);
+  }
+
+  async function loadAll() {
+    const res = await sendMsg({ type: 'GET_ALL' });
+    if (res.ok) {
+      settings = res.settings || {};
+      state = res.state || {};
+    }
+    render();
+  }
+
+  // 顶部栏与 2 行迷你窗按钮绑定
+  document.querySelectorAll('.tab-btn').forEach(btn => {
+    btn.addEventListener('click', () => { activeTab = btn.dataset.tab; render(); });
+  });
+  $('#pendingPill').addEventListener('click', openPendingDrawer);
+  $('#drawerClose').addEventListener('click', closeDrawer);
+  $('#shrinkMiniBtn').addEventListener('click', async () => {
+    const res = await sendMsg({ type: 'SET_MINI_MODE', mini: true });
+    if (res.ok) { settings = res.settings; applyChromeAndMode(); }
+  });
+  $('#expandMiniBtn').addEventListener('click', async () => {
+    const res = await sendMsg({ type: 'SET_MINI_MODE', mini: false });
+    if (res.ok) { settings = res.settings; render(); }
+  });
+  $('#miniTodoLine').addEventListener('click', async () => {
+    activeTab = 'today';
+    const res = await sendMsg({ type: 'SET_MINI_MODE', mini: false });
+    if (res.ok) { settings = res.settings; render(); }
+  });
+  $('#miniRaidLine').addEventListener('click', async () => {
+    await sendMsg({ type: 'NAVIGATE_GAME_ROUTE', route: 'quest/assist/unclaimed' });
+  });
+
+  initHoverPreviewEngine();
+
+  if (typeof chrome !== 'undefined' && chrome.storage) {
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area !== 'local') return;
+      if (changes.gbfNavSettings?.newValue) settings = changes.gbfNavSettings.newValue;
+      if (changes.gbfNavState?.newValue) state = changes.gbfNavState.newValue;
+      // 输入框聚焦时不打断打字
+      if (document.activeElement && document.activeElement.id === 'invSearchInput') {
+        applyChromeAndMode();
+        return;
+      }
+      render();
+    });
+  }
+
+  setInterval(() => {
+    const cd = $('#wdCountdown');
+    if (cd && state.waterDrop?.expiresAt) {
+      cd.textContent = formatCountdown(Math.max(0, state.waterDrop.expiresAt - Date.now()));
+    }
+    const rc = $('#resetClock');
+    if (rc) rc.textContent = timeToJstReset();
+  }, 1000);
+
+  loadAll();
+})();
