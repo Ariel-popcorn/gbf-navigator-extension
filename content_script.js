@@ -32,13 +32,16 @@
     chrome.runtime.sendMessage({ type: 'PASSIVE_OBSERVE', payload: ev.data.payload }).catch(() => {});
   });
 
-  // 2. 自动检测是否已装 BLHXFY 汉化
+  // 2. 自动检测是否已装外部/内置 BLHXFY 汉化（避免被内容脚本误覆盖）
   function detectBlhxfy() {
-    blhxfyDetected = Boolean(
+    const domHit = Boolean(
       document.querySelector('[id*="blhxfy"], [class*="blhxfy"], script[src*="blhxfy"], script[src*="granblue-fantasy-zh"]') ||
       document.documentElement.dataset.blhxfy
     );
-    chrome.runtime.sendMessage({ type: 'PASSIVE_OBSERVE', payload: { blhxfyDetected } }).catch(() => {});
+    if (domHit) {
+      blhxfyDetected = true;
+      chrome.runtime.sendMessage({ type: 'PASSIVE_OBSERVE', payload: { blhxfyDetected: true } }).catch(() => {});
+    }
     return blhxfyDetected;
   }
 

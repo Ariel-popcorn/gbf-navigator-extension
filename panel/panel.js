@@ -58,8 +58,10 @@
   function gbfCdnIcon(kind, id) {
     if (!id) return assetUrl('assets/icon-48.png');
     if (kind === 'char') return `https://prd-game-a-granbluefantasy.akamaized.net/assets/img/sp/assets/npc/s/${id}_01.jpg`;
-    if (kind === 'weapon') return `https://prd-game-a-granbluefantasy.akamaized.net/assets/img/sp/assets/weapon/s/${id}.jpg`;
-    if (kind === 'summon') return `https://prd-game-a-granbluefantasy.akamaized.net/assets/img/sp/assets/summon/s/${id}.jpg`;
+    if (kind === 'weapon_ls') return `https://prd-game-a-granbluefantasy.akamaized.net/assets/img/sp/assets/weapon/ls/${id}.jpg`;
+    if (kind === 'weapon_m') return `https://prd-game-a-granbluefantasy.akamaized.net/assets/img/sp/assets/weapon/m/${id}.jpg`;
+    if (kind === 'weapon') return `https://prd-game-a-granbluefantasy.akamaized.net/assets/img/sp/assets/weapon/m/${id}.jpg`;
+    if (kind === 'summon') return `https://prd-game-a-granbluefantasy.akamaized.net/assets/img/sp/assets/summon/m/${id}.jpg`;
     if (kind === 'item') return `https://prd-game-a-granbluefantasy.akamaized.net/assets/img/sp/assets/item/article/s/${id}.jpg`;
     return assetUrl('assets/icon-48.png');
   }
@@ -337,10 +339,85 @@
     `;
   }
 
-  // ── Tab 2: 六属体检（选属性＝选做，未设不显示！）──
+  // ── 真实武器盘实盘识别表（18把方阵3.0 M3 + 12把终末法武 + 巴武/U武/龙武/极星器，绝不用假数据！）──
+  const M3_IDS_BY_EL = {
+    fire: new Set(['1040317400', '1040026100', '1040423100']),
+    water: new Set(['1040916500', '1040318100', '1040119700']),
+    earth: new Set(['1040619000', '1040026300', '1040816500']),
+    wind: new Set(['1040713400', '1040516800', '1040119200']),
+    light: new Set(['1040516900', '1040219100', '1040916200']),
+    dark: new Set(['1040119500', '1040618800', '1040916300'])
+  };
+  const M3_NAME_RX = /イラ|マーレ|アルボス|アウラ|クレド|アーテル|伊拉|马雷|阿尔博斯|奥拉|克雷多|阿特尔|\b(?:Ira|Mare|Arbos|Aura|Credo|Ater)\b/i;
+  const OPUS_IDS = new Set(['1040809500','1040809400','1040911100','1040911000','1040310700','1040310600','1040212600','1040212500','1040415100','1040415000','1040017100','1040017000']);
+  const OPUS_RX = /永遠拒絶|絶対否定|终末|永远拒绝|绝对否定|拒斥|Repudiation|Renunciation/i;
+  const DRAC_RX = /ドラゴニック|龙之|龙武|Draconic/i;
+  const ULTIMA_RX = /オメガ|终极|欧米茄|Ultima/i;
+  const BAHA_RX = /バハムート|巴哈姆特|Bahamut/i;
+  const CELESTIAL_RX = /極星|极星|Celestial/i;
+
+  function computeRealElementStats() {
+    const inv = state.inventory || { chars: {}, weapons: {}, summons: {} };
+    const allWeaps = Object.values(inv.weapons || {});
+    const allSumms = Object.values(inv.summons || {});
+    const allChars = Object.values(inv.chars || {});
+    const hasSynced = allWeaps.length > 0;
+
+    const byEl = {};
+    for (const el of CAT.elements) {
+      const k = el.key;
+      const elW = allWeaps.filter(w => w.el === k);
+      const elS = allSumms.filter(s => s.el === k);
+      const elC = allChars.filter(c => c.el === k);
+
+      const m3Set = M3_IDS_BY_EL[k] || new Set();
+      const m3Weaps = elW.filter(w => m3Set.has(String(w.id)) || M3_NAME_RX.test(`${w.name || ''} ${resolveZhName('weapon', w.id, '')}`));
+      const m3Full = m3Weaps.filter(w => Number(w.uncap || 0) >= 4 || Number(w.level || 0) >= 150).length;
+
+      const opusWeaps = elW.filter(w => OPUS_IDS.has(String(w.id)) || OPUS_RX.test(`${w.name || ''} ${resolveZhName('weapon', w.id, '')}`));
+      const opusMaxLv = opusWeaps.reduce((mx, w) => Math.max(mx, Number(w.level || 0)), 0);
+
+      const dracWeaps = elW.filter(w => DRAC_RX.test(`${w.name || ''} ${resolveZhName('weapon', w.id, '')}`));
+
+      // 基于真实仓库数据透明计算进度分（M3 占 40 分 + 法武等级占 35 分 + 武器/召唤/角色存量占 25 分）
+      let score = 0;
+      if (hasSynced) {
+        const m3Score = Math.min(40, m3Full * 10 + Math.max(0, m3Weaps.length - m3Full) * 4);
+        const opusScore = opusMaxLv >= 250 ? 35 : opusMaxLv >= 230 ? 30 : opusMaxLv >= 200 ? 25 : opusMaxLv >= 150 ? 15 : opusWeaps.length > 0 ? 8 : 0;
+        const depthScore = Math.min(25, Math.min(12, Math.floor(elW.length / 2)) + Math.min(7, elS.length) + Math.min(6, Math.floor(elC.length / 3)));
+        score = Math.min(100, m3Score + opusScore + depthScore);
+      }
+
+      byEl[k] = {
+        weapCount: elW.length,
+        summCount: elS.length,
+        charCount: elC.length,
+        m3Count: m3Weaps.length,
+        m3Full,
+        opusCount: opusWeaps.length,
+        opusMaxLv,
+        dracCount: dracWeaps.length,
+        score
+      };
+    }
+
+    const coreSummary = {
+      baha: allWeaps.filter(w => BAHA_RX.test(`${w.name || ''} ${resolveZhName('weapon', w.id, '')}`)),
+      ultima: allWeaps.filter(w => ULTIMA_RX.test(`${w.name || ''} ${resolveZhName('weapon', w.id, '')}`)),
+      opus: allWeaps.filter(w => OPUS_IDS.has(String(w.id)) || OPUS_RX.test(`${w.name || ''} ${resolveZhName('weapon', w.id, '')}`)),
+      drac: allWeaps.filter(w => DRAC_RX.test(`${w.name || ''} ${resolveZhName('weapon', w.id, '')}`)),
+      celestial: allWeaps.filter(w => CELESTIAL_RX.test(`${w.name || ''} ${resolveZhName('weapon', w.id, '')}`))
+    };
+    const bagW = allWeaps.filter(w => !w.loc || w.loc === '背包').length;
+    const stashW = allWeaps.length - bagW;
+    return { hasSynced, totalWeaps: allWeaps.length, bagW, stashW, byEl, coreSummary };
+  }
+
+  // ── Tab 2: 六属实盘体检（100% 读取你的真实背包+仓库，绝不再用假数据；选属性＝选做，未设不显示！）──
   function renderElements() {
     const selected = Array.isArray(settings.selectedElements) ? settings.selectedElements : [];
     const selectedEls = CAT.elements.filter(e => selected.includes(e.key));
+    const real = computeRealElementStats();
 
     let optionalBarHtml = '';
     if (selected.length === 0) {
@@ -382,31 +459,70 @@
       `;
     }
 
-    const matrixHtml = CAT.elements.map(el => `
-      <div class="el-tile" style="border-left:3px solid ${el.color};">
-        <div class="el-head">
-          <span>${entitySpan(el.entityKey, el.name)}</span>
-          <strong style="color:${el.color};">${el.score}/100</strong>
-        </div>
-        <div class="vbar"><div class="vbar-fill" style="width:${el.score}%;background:${el.color};"></div></div>
-        <div class="el-sub">${esc(el.m3)}</div>
-        <div class="el-sub">${esc(el.opus)}</div>
-      </div>
-    `).join('');
+    const syncHintBanner = !real.hasSynced
+      ? `<div class="box warn-red" style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:11px;">
+           <span>尚未读取武器仓库，以下为待同步状态（不再显示假数据）</span>
+           <button id="goInvFromElBtn" class="btn btn-sm btn-gold" style="white-space:nowrap;">去仓库同步↗</button>
+         </div>`
+      : `<div class="box dashed-gold" style="font-size:10.5px;color:var(--text-gold);display:flex;justify-content:space-between;align-items:center;gap:6px;">
+           <span>实盘统计：已读背包 <strong>${real.bagW}</strong> 把 + 仓库 <strong>${real.stashW}</strong> 把（共 ${real.totalWeaps} 把）</span>
+           <button id="goInvFromElBtn" class="btn btn-sm">重扫仓库</button>
+         </div>`;
 
-    const coreWeapHtml = CAT.coreWeapons.map(w => `
-      <div style="display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid rgba(43,61,87,0.45);">
-        <span>${entitySpan(w.entityKey, w.name)}</span>
-        <span style="color:${w.ok ? '#7af0b3' : '#e5c372'};font-weight:600;">${esc(w.status)}</span>
-      </div>
-    `).join('');
+    const matrixHtml = CAT.elements.map(el => {
+      const s = real.byEl[el.key];
+      const m3Text = !real.hasSynced
+        ? 'M3 3.0：待同步'
+        : s.m3Count > 0
+          ? `M3 3.0：实盘 ${s.m3Count} 把（4★满突 ${s.m3Full}）`
+          : 'M3 3.0：已读库中 0 把（若在仓库请重扫）';
+      const opusText = !real.hasSynced
+        ? '终末法武：待同步'
+        : s.opusCount > 0
+          ? `终末法武：${s.opusCount} 把（最高 Lv${s.opusMaxLv}）`
+          : '终末法武：已读库中 0 把';
+      return `
+        <div class="el-tile" style="border-left:3px solid ${el.color};">
+          <div class="el-head">
+            <span>${entitySpan(el.entityKey, el.name)}</span>
+            <strong style="color:${el.color};">${real.hasSynced ? `${s.score}/100` : '--'}</strong>
+          </div>
+          <div class="vbar"><div class="vbar-fill" style="width:${real.hasSynced ? s.score : 0}%;background:${el.color};"></div></div>
+          <div class="el-sub" style="color:${s.m3Full >= 3 ? '#7af0b3' : 'var(--text-muted)'};">${m3Text}</div>
+          <div class="el-sub" style="color:${s.opusMaxLv >= 200 ? '#7af0b3' : 'var(--text-muted)'};">${opusText}</div>
+          <div class="el-sub" style="font-size:9.5px;opacity:0.85;">已读：武 ${s.weapCount} ｜ 召 ${s.summCount} ｜ 角 ${s.charCount}</div>
+        </div>
+      `;
+    }).join('');
+
+    const fmtCoreRow = (entityKey, label, arr) => {
+      const maxLv = arr.reduce((mx, w) => Math.max(mx, Number(w.level || 0)), 0);
+      const status = !real.hasSynced
+        ? '待同步仓库'
+        : arr.length > 0
+          ? `已持有 ${arr.length} 把（最高 Lv${maxLv}）✓`
+          : '已读库中 0 把';
+      return `
+        <div style="display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid rgba(43,61,87,0.45);">
+          <span>${entityKey ? entitySpan(entityKey, label) : esc(label)}</span>
+          <span style="color:${arr.length > 0 ? '#7af0b3' : 'var(--text-muted)'};font-weight:600;">${status}</span>
+        </div>
+      `;
+    };
 
     return `
       ${optionalBarHtml}
-      <div class="ribbon">六属五维战力矩阵（悬浮实体名查看游戏实图）</div>
+      ${syncHintBanner}
+      <div class="ribbon">六属实盘矩阵（依据你真实背包+仓库计算）</div>
       <div class="el-grid">${matrixHtml}</div>
-      <div class="ribbon">巴武 / U武 / 终末法武 / 真化龙武 制作进度</div>
-      <div class="box">${coreWeapHtml}</div>
+      <div class="ribbon">巴武 / U武 / 终末法武 / 龙武 / 极星器 实盘进度</div>
+      <div class="box">
+        ${fmtCoreRow('bahamut_dagger', '巴哈姆特武器（巴武）', real.coreSummary.baha)}
+        ${fmtCoreRow('ultima_sword', '终极武器（U武 / 欧米茄）', real.coreSummary.ultima)}
+        ${fmtCoreRow('dark_opus_water', '终末神器（法武）', real.coreSummary.opus)}
+        ${fmtCoreRow('draconic_fire', '龙之武器（龙武）', real.coreSummary.drac)}
+        ${fmtCoreRow('', '极星器（团战极星）', real.coreSummary.celestial)}
+      </div>
     `;
   }
 
@@ -664,12 +780,13 @@
           </div>
         ` : '';
 
-        // 3. 攻略站同款武器盘：左主手大卡 + 右 3×3 九宫格副手
+        // 3. 攻略站同款武器盘：左主手竖版完整立绘大卡 + 右 3×3 九宫格副手（7:4 原比例无裁剪！）
         let weapHtml = `<div style="margin-top:5px;font-size:10px;color:var(--text-muted);">※ 原攻略未提供逐格武器盘（请点下方原出处查看）</div>`;
         if (setup.weapons && setup.weapons.length > 0) {
           const mhIdx = Math.max(0, setup.weapons.findIndex(w => w.isMh));
           const mh = setup.weapons[mhIdx] || setup.weapons[0];
-          const mhIcon = mh.id ? gbfCdnIcon('weapon', mh.id) : assetUrl('assets/icon-48.png');
+          const mhLsIcon = mh.id ? gbfCdnIcon('weapon_ls', mh.id) : assetUrl('assets/icon-48.png');
+          const mhFallback = mh.id ? gbfCdnIcon('weapon_m', mh.id) : assetUrl('assets/icon-48.png');
           const subSlots = [];
           setup.weapons.forEach((w, idx) => {
             if (idx === mhIdx) return;
@@ -680,19 +797,19 @@
 
           weapHtml = `
             <div class="grid-strip-label">
-              <span>武器盘（主手 + 3×3 副手）</span>
-              <span style="color:var(--text-muted);font-weight:400;">共 ${setup.weapons.length} 种 · 悬浮看实图</span>
+              <span>武器盘（主手 + 3×3 副手 · 完整无裁剪）</span>
+              <span style="color:var(--text-muted);font-weight:400;">共 ${setup.weapons.length} 种</span>
             </div>
             <div class="weapon-layout">
               <div class="mainhand-card ${mh.core ? 'is-core' : ''}">
                 <div class="mh-tag">主手武器</div>
-                <img src="${mhIcon}" onerror="this.src='${assetUrl('assets/icon-48.png')}'" alt="${esc(mh.name)}" />
-                <div class="unit-name" style="margin-top:3px;">${dynamicHoverSpan({ kind: '主手武器', id: mh.id, name: mh.name, sub: mh.role || '主手', desc: mh.orig, icon: mhIcon })}</div>
+                <img src="${mhLsIcon}" onerror="if(!this.dataset.fb){this.dataset.fb=1;this.src='${mhFallback}';}else{this.src='${assetUrl('assets/icon-48.png')}';}" alt="${esc(mh.name)}" />
+                <div class="unit-name" style="margin-top:3px;">${dynamicHoverSpan({ kind: '主手武器', id: mh.id, name: mh.name, sub: mh.role || '主手', desc: mh.orig, icon: mhFallback })}</div>
               </div>
               <div class="wg-grid">
                 ${subSlots.map(w => {
                   if (!w) return '<div class="weapon-card is-empty">空</div>';
-                  const wIcon = w.id ? gbfCdnIcon('weapon', w.id) : assetUrl('assets/icon-48.png');
+                  const wIcon = w.id ? gbfCdnIcon('weapon_m', w.id) : assetUrl('assets/icon-48.png');
                   return `
                     <div class="weapon-card ${w.core ? 'is-core' : ''}">
                       ${w.count > 1 ? `<span class="weapon-cnt">×${w.count}</span>` : ''}
@@ -706,21 +823,26 @@
           `;
         }
 
-        // 4. 攻略站同款召唤石盘：主召 + 好友 + 副召 4 格（+ 副召加护）
+        // 4. 攻略站同款召唤石盘：上排 主召 + 好友，下排 副召 1~4（7:4 原比例完整无裁剪！）
         let summHtml = '';
         if (setup.summons && setup.summons.length > 0) {
           const mains = setup.summons.filter(x => x.pos === 'main');
           const friends = setup.summons.filter(x => x.pos === 'friend');
           const subs = setup.summons.filter(x => x.pos === 'sub');
           const supports = setup.summons.filter(x => x.pos === 'support');
-          const slots6 = [
-            { lbl: '主召', item: mains[0] || null, main: true },
-            { lbl: '好友', item: friends[0] || null, main: true },
-            { lbl: '副召1', item: subs[0] || null, main: false },
-            { lbl: '副召2', item: subs[1] || null, main: false },
-            { lbl: '副召3', item: subs[2] || null, main: false },
-            { lbl: '副召4', item: subs[3] || null, main: false }
-          ];
+          const renderSumCell = (lbl, item, isMain) => {
+            if (!item) {
+              return `<div class="summon-card is-empty"><div class="sum-slot-lbl">${lbl}</div><div class="sum-empty-ph">空</div><div class="unit-name" style="color:var(--text-muted);">-</div></div>`;
+            }
+            const sIcon = item.id ? gbfCdnIcon('summon', item.id) : assetUrl('assets/icon-48.png');
+            return `
+              <div class="summon-card ${isMain ? 'is-main' : ''}">
+                <div class="sum-slot-lbl">${lbl}</div>
+                <img src="${sIcon}" onerror="this.src='${assetUrl('assets/icon-48.png')}'" alt="${esc(item.name)}" />
+                <div class="unit-name">${dynamicHoverSpan({ kind: '召唤石', id: item.id, name: item.name, sub: lbl, desc: item.orig, icon: sIcon })}</div>
+              </div>
+            `;
+          };
           const extraLine = supports.length > 0
             ? `<div class="sum-extra-line">副召加护位：${supports.map(x => esc(x.name)).join('、')}</div>`
             : '';
@@ -729,20 +851,15 @@
             <div class="grid-strip-label">
               <span>召唤石盘（主召 · 好友 · 副召 4 格）</span>
             </div>
-            <div class="sum-layout">
-              ${slots6.map(sl => {
-                if (!sl.item) {
-                  return `<div class="summon-card is-empty"><div class="sum-slot-lbl">${sl.lbl}</div><div class="sum-empty-ph">空</div><div class="unit-name" style="color:var(--text-muted);">-</div></div>`;
-                }
-                const sIcon = sl.item.id ? gbfCdnIcon('summon', sl.item.id) : assetUrl('assets/icon-48.png');
-                return `
-                  <div class="summon-card ${sl.main ? 'is-main' : ''}">
-                    <div class="sum-slot-lbl">${sl.lbl}</div>
-                    <img src="${sIcon}" onerror="this.src='${assetUrl('assets/icon-48.png')}'" alt="${esc(sl.item.name)}" />
-                    <div class="unit-name">${dynamicHoverSpan({ kind: '召唤石', id: sl.item.id, name: sl.item.name, sub: sl.lbl, desc: sl.item.orig, icon: sIcon })}</div>
-                  </div>
-                `;
-              }).join('')}
+            <div class="sum-top-row">
+              ${renderSumCell('主召', mains[0] || null, true)}
+              ${renderSumCell('好友召唤', friends[0] || null, true)}
+            </div>
+            <div class="sum-sub-row">
+              ${renderSumCell('副召1', subs[0] || null, false)}
+              ${renderSumCell('副召2', subs[1] || null, false)}
+              ${renderSumCell('副召3', subs[2] || null, false)}
+              ${renderSumCell('副召4', subs[3] || null, false)}
             </div>
             ${extraLine}
           `;
@@ -820,26 +937,41 @@
     `;
   }
 
-  // ── Tab 5: 统一设置与汉化中心（合并原小弹窗所有选项）──
+  // ── Tab 5: 统一设置与汉化中心（内置官方 BLHXFY v2.9.5 自动装载 + 2026补漏 + 原风角标）──
   function renderSettings() {
     const blh = state.blhxfyDetected;
+    const blhMode = state.blhxfyMode || 'none';
+    const autoBlh = settings.autoLoadBlhxfy !== false;
     const badgeMode = settings.imageBadgeMode || 'native_badge';
     const placement = settings.imageBadgePlacement || 'bottom';
 
+    const blhStatusHtml = blhMode === 'external'
+      ? '<span style="color:#7af0b3;">● 已检测到外部 BLHXFY（自动礼让，叠加 2026 补漏 + 原风角标）✓</span>'
+      : (blhMode === 'bundled' || blh)
+        ? '<span style="color:#7af0b3;">● 已自动启用内置官方 BLHXFY v2.9.5 完整汉化（无需另装！）✓</span>'
+        : '<span style="color:#ffd369;">○ 等待刷新一次游戏页（刷新后自动加载内置 BLHXFY v2.9.5 完整汉化）</span>';
+
     return `
-      <div class="ribbon">实时汉化诊断 & 2026 缺漏补翻</div>
+      <div class="ribbon">BLHXFY 完整汉化（自动检测 · 未装自动启用）</div>
       <div class="box accent-green">
         <div style="font-size:11px;margin-bottom:4px;">
-          <strong>[注入诊断]</strong> ${state.contentInjectedUrl ? `<span style="color:#7af0b3;">● 已连接游戏页 ✓</span>` : `<span style="color:#ff9494;">○ 尚未注入当前游戏页（请点下方「强制注入汉化」！）</span>`}
+          <strong>[注入诊断]</strong> ${state.contentInjectedUrl ? `<span style="color:#7af0b3;">● 已连接游戏页 ✓</span>` : `<span style="color:#ff9494;">○ 尚未注入当前游戏页（请刷新游戏页或点下方强制注入）</span>`}
         </div>
         <div style="font-size:11px;margin-bottom:6px;">
-          <strong>[模式]</strong> ${blh ? '<span style="color:#7af0b3;">已装 BLHXFY → 仅 2026 补漏模式 ✓</span>' : '<span style="color:#ffd369;">未装 BLHXFY → 内置高频汉化 + 2026 补漏 ✓</span>'}
+          <strong>[BLHXFY 引擎]</strong> ${blhStatusHtml}
         </div>
         <div style="font-size:10.5px;color:#8ed0ff;margin-bottom:6px;">
-          当前游戏页实时生效：已汉化 <strong>${state.lastTextTranslatedCount || 0}</strong> 处文本 ｜ 已贴 <strong>${state.lastBadgeAppliedCount || 0}</strong> 个原风中文角标
+          当前页叠加补漏：已补翻 <strong>${state.lastTextTranslatedCount || 0}</strong> 处 ｜ 已贴 <strong>${state.lastBadgeAppliedCount || 0}</strong> 个原风中文角标
         </div>
         <div class="setting-row">
-          <span>文本汉化/补漏总开关</span>
+          <span>未装 BLHXFY 时自动启用内置完整汉化</span>
+          <div class="seg-group">
+            <button class="seg-btn ${autoBlh ? 'active' : ''}" data-set-autoblh="on">开启(推荐)</button>
+            <button class="seg-btn ${!autoBlh ? 'active' : ''}" data-set-autoblh="off">关闭</button>
+          </div>
+        </div>
+        <div class="setting-row">
+          <span>2026 补漏文本汉化总开关</span>
           <div class="seg-group">
             <button class="seg-btn ${settings.translationEnabled ? 'active' : ''}" data-set-trans="on">开启</button>
             <button class="seg-btn ${!settings.translationEnabled ? 'active' : ''}" data-set-trans="off">关闭</button>
@@ -1261,7 +1393,18 @@
       });
     });
 
+    const goInvElBtn = root.querySelector('#goInvFromElBtn');
+    if (goInvElBtn) {
+      goInvElBtn.addEventListener('click', () => { activeTab = 'inventory'; invSubTab = 'weapons'; render(); });
+    }
+
     // 设置页交互
+    root.querySelectorAll('[data-set-autoblh]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const res = await sendMsg({ type: 'UPDATE_SETTINGS', patch: { autoLoadBlhxfy: btn.dataset.setAutoblh === 'on' } });
+        if (res.ok) { settings = res.settings; render(); }
+      });
+    });
     root.querySelectorAll('[data-set-trans]').forEach(btn => {
       btn.addEventListener('click', async () => {
         const res = await sendMsg({ type: 'UPDATE_SETTINGS', patch: { translationEnabled: btn.dataset.setTrans === 'on' } });

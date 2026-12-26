@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "GBF 领航员 · Navigator",
   "short_name": "GBF领航员",
-  "version": "1.6.1",
-  "description": "专为 GBF Accelerator Browser 打造的伴侣插件：灰机中文Wiki当期活动与精确剩余时长、攻略站同款图文配队(主角立绘/技能/主手+3×3武器盘/召唤盘)、灰机中文全称、背包+仓库+FFJ/JGJ/黑钢读取、2行迷你条。",
+  "version": "1.7.0",
+  "description": "专为 GBF Accelerator Browser 打造的伴侣插件：未装BLHXFY自动启用内置BLHXFY v2.9.5完整汉化+原风角标、实盘读取六属3.0/法武/龙武/U武进度、灰机中文活动与剩余天数、攻略站同款无裁剪武器/召唤盘。",
   "icons": {
     "16": "assets/icon-16.png",
     "48": "assets/icon-48.png",
@@ -23,7 +23,10 @@
     "*://localhost/*",
     "http://127.0.0.1/*",
     "https://gbf.huijiwiki.com/*",
-    "https://ariel-popcorn.github.io/*"
+    "https://ariel-popcorn.github.io/*",
+    "https://blhx.danmu9.com/*",
+    "https://gbf.danmu9.com/*",
+    "https://cdn.jsdelivr.net/*"
   ],
   "background": {
     "service_worker": "background.js",
@@ -38,6 +41,17 @@
     }
   },
   "content_scripts": [
+    {
+      "matches": [
+        "*://*.granbluefantasy.jp/*",
+        "*://gbf.game.mbga.jp/*",
+        "*://steam.granbluefantasy.com/*"
+      ],
+      "js": [
+        "blhxfy_boot.js"
+      ],
+      "run_at": "document_start"
+    },
     {
       "matches": [
         "*://*.granbluefantasy.jp/*",
@@ -66,6 +80,8 @@
     {
       "resources": [
         "inject_passive.js",
+        "blhxfy_loader.js",
+        "vendor/blhxfy.user.js",
         "styles/fonts.css",
         "styles/theme.css",
         "assets/*",

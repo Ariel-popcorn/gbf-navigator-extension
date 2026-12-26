@@ -9,6 +9,7 @@ const DEFAULT_SETTINGS = {
   panelOpacity: 0.96,
   inGameGachaPopup: true,
   translationEnabled: true,
+  autoLoadBlhxfy: true,
   imageBadgeMode: 'native_badge',
   imageBadgePlacement: 'bottom',
   selectedElements: [],
@@ -47,6 +48,7 @@ const DEFAULT_LIVE_STATE = {
   playerRank: 0,
   crystals: 0,
   blhxfyDetected: false,
+  blhxfyMode: 'none',
   contentInjectedUrl: '',
   lastBadgeAppliedCount: 0,
   lastTextTranslatedCount: 0,
@@ -554,10 +556,26 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       sendResponse(res);
       return;
     }
+    if (msg.type === 'GM_XHR_PROXY') {
+      const req = msg.req || {};
+      try {
+        const resp = await fetch(req.url, {
+          method: req.method || 'GET',
+          headers: req.headers || {},
+          body: req.data != null ? req.data : undefined
+        });
+        const text = await resp.text();
+        sendResponse({ ok: resp.ok, status: resp.status, text });
+      } catch (e) {
+        sendResponse({ ok: false, status: 0, error: String(e?.message || e) });
+      }
+      return;
+    }
     if (msg.type === 'PASSIVE_OBSERVE') {
       const p = msg.payload || {};
       const state = await updateLiveState(s => {
         if (typeof p.blhxfyDetected === 'boolean') s.blhxfyDetected = p.blhxfyDetected;
+        if (typeof p.blhxfyMode === 'string' && p.blhxfyMode) s.blhxfyMode = p.blhxfyMode;
         if (typeof p.contentUrl === 'string' && p.contentUrl) s.contentInjectedUrl = p.contentUrl;
         if (typeof p.badgeAppliedCount === 'number') s.lastBadgeAppliedCount = p.badgeAppliedCount;
         if (typeof p.textTranslatedCount === 'number' && p.textTranslatedCount > 0) s.lastTextTranslatedCount = p.textTranslatedCount;
