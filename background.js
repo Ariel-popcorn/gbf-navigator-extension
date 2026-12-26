@@ -61,8 +61,11 @@ const DEFAULT_LIVE_STATE = {
     buffs: '尚未读取水滴状态（点上方一键同步或打开水滴页）',
     expiresAt: 0
   },
-  // 彻底移除写死的假活动！实时从游戏主页/任务页横幅抓取真实进行中的刷取活动 & 任务活动
+  // 彻底移除写死的假活动！同时支持：Wiki 权威活动时间表（含起止时间）+ 游戏主页实时横幅
   liveEvents: [],
+  wikiEvents: [],
+  wikiEventsMeta: { syncedAt: '', source: '' },
+  contentInjectedUrl: '',
   // 稀有资源实盘（FFJ / JGJ / 黑钢 / 玉髓 / 青纸 / 沙漏 / 金月 / 黑钢碎，自动读取！）
   rareStock: {
     synced: false,
@@ -139,6 +142,8 @@ async function ensureInitialized() {
   state.tasks = mergedTasks;
   if (!Array.isArray(state.dailyRaids)) state.dailyRaids = structuredClone(DEFAULT_LIVE_STATE.dailyRaids);
   if (!Array.isArray(state.liveEvents)) state.liveEvents = [];
+  if (!Array.isArray(state.wikiEvents)) state.wikiEvents = [];
+  state.wikiEventsMeta = { syncedAt: '', source: '', ...(state.wikiEventsMeta || {}) };
   state.rareStock = { ...DEFAULT_LIVE_STATE.rareStock, ...(state.rareStock || {}) };
   state.waterDrop = { ...DEFAULT_LIVE_STATE.waterDrop, ...(state.waterDrop || {}) };
   // 清除旧版本留下的虚假 12:38 水滴缓存
@@ -259,10 +264,37 @@ function updateBadgeCount(state) {
   chrome.action.setBadgeBackgroundColor({ color: unclaimed > 0 ? '#D93025' : total > 0 ? '#B93138' : '#268C5A' });
 }
 
+const GAME_TAB_URLS = [
+  '*://*.granbluefantasy.jp/*',
+  '*://gbf.game.mbga.jp/*',
+  '*://steam.granbluefantasy.com/*',
+  '*://localhost/*'
+];
+
+async function ensureInjectedOnGameTabs() {
+  const tabs = await chrome.tabs.query({ url: GAME_TAB_URLS });
+  let injected = 0;
+  for (const tab of tabs) {
+    if (!tab.id) continue;
+    try {
+      await chrome.tabs.sendMessage(tab.id, { type: 'PING' });
+      injected++;
+    } catch {
+      try {
+        await chrome.scripting.executeScript({
+          target: { tabId: tab.id },
+          files: ['data/i18n_zh.js', 'data/catalog.js', 'content_script.js']
+        });
+        injected++;
+      } catch {}
+    }
+  }
+  return { tabCount: tabs.length, injected };
+}
+
 async function broadcastToGameTabs(message) {
-  const tabs = await chrome.tabs.query({
-    url: ['*://*.granbluefantasy.jp/*', '*://gbf.game.mbga.jp/*', '*://steam.granbluefantasy.com/*']
-  });
+  await ensureInjectedOnGameTabs();
+  const tabs = await chrome.tabs.query({ url: GAME_TAB_URLS });
   let sent = 0;
   for (const tab of tabs) {
     if (tab.id) {
@@ -274,15 +306,61 @@ async function broadcastToGameTabs(message) {
 }
 
 async function navigateGameTab(hashRoute) {
-  const tabs = await chrome.tabs.query({
-    url: ['*://*.granbluefantasy.jp/*', '*://gbf.game.mbga.jp/*', '*://steam.granbluefantasy.com/*']
-  });
+  const tabs = await chrome.tabs.query({ url: GAME_TAB_URLS });
   if (tabs.length > 0 && tabs[0].id) {
     const base = tabs[0].url.split('#')[0];
     await chrome.tabs.update(tabs[0].id, { url: `${base}#${hashRoute.replace(/^#\/?/, '')}`, active: true });
     return { ok: true, navigated: true };
   }
   return { ok: false, reason: '未检测到打开的 GBF 游戏窗口' };
+}
+
+async function tryFetchWikiEventsDirect() {
+  // 尝试利用浏览器已有会话读取 gbf.wiki Main_Page；若遇 Cloudflare 验证则绝不绕过，提示用户直接点按钮在浏览器打开
+  try {
+    const resp = await fetch('https://gbf.wiki/Main_Page', { credentials: 'include', cache: 'no-store' });
+    if (!resp.ok) return { ok: false, blocked: resp.status === 403, status: resp.status };
+    const html = await resp.text();
+    if (/Just a moment|cf-browser-verification/i.test(html)) {
+      return { ok: false, blocked: true, status: 403 };
+    }
+    // 简易正则提取 Main_Page 表格里的活动链接与日期行
+    const events = [];
+    const seen = new Set();
+    const trRx = /<tr[^>]*>([\s\S]*?)<\/tr>/gi;
+    let m;
+    while ((m = trRx.exec(html))) {
+      const row = m[1];
+      const dateMatch = row.match(/(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2}[^<]{0,40}/i);
+      const linkMatch = row.match(/<a[^>]+href="(\/[^":#]+)"[^>]*>([^<]{3,60})<\/a>/i);
+      if (!dateMatch || !linkMatch) continue;
+      const name = linkMatch[2].replace(/&amp;/g, '&').trim();
+      if (seen.has(name)) continue;
+      seen.add(name);
+      events.push({
+        name,
+        status: '进行中/排期',
+        kind: /unite|godslayer|exo|beasts|dread|tales|proving/i.test(name) ? '刷取活动' : '任务/剧情活动',
+        schedule: dateMatch[0].trim(),
+        remain: dateMatch[0].trim(),
+        sourceSite: 'gbf.wiki Main_Page',
+        url: 'https://gbf.wiki' + linkMatch[1]
+      });
+      if (events.length >= 10) break;
+    }
+    if (events.length > 0) {
+      const nowStr = new Date().toLocaleString('zh-CN', { hour12: false }).slice(0, 16);
+      await updateLiveState(s => {
+        s.wikiEvents = events;
+        s.wikiEventsMeta = { syncedAt: nowStr, source: 'https://gbf.wiki/Main_Page' };
+        return s;
+      });
+      return { ok: true, count: events.length };
+    }
+    return { ok: false, blocked: false };
+  } catch {
+    return { ok: false, blocked: true };
+  }
 }
 
 chrome.action.onClicked.addListener(() => { togglePanel(); });
@@ -342,7 +420,27 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
     if (msg.type === 'RUN_FULL_SYNC') {
       const count = await broadcastToGameTabs({ type: 'RUN_FULL_SYNC' });
-      sendResponse({ ok: count > 0, reason: count > 0 ? '' : '未检测到打开的 GBF 游戏页面，请先打开游戏并刷新一次' });
+      sendResponse({ ok: count > 0, reason: count > 0 ? '' : '未检测到打开的 GBF 游戏页面，请先打开游戏' });
+      return;
+    }
+    if (msg.type === 'FORCE_INJECT_GAME') {
+      const res = await ensureInjectedOnGameTabs();
+      await broadcastToGameTabs({ type: 'FORCE_RESCAN' });
+      sendResponse({ ok: res.injected > 0, ...res });
+      return;
+    }
+    if (msg.type === 'SYNC_WIKI_EVENTS') {
+      const res = await tryFetchWikiEventsDirect();
+      sendResponse(res);
+      return;
+    }
+    if (msg.type === 'SAVE_WIKI_EVENTS') {
+      const state = await updateLiveState(s => {
+        s.wikiEvents = Array.isArray(msg.events) ? msg.events : [];
+        s.wikiEventsMeta = { syncedAt: msg.syncedAt || '', source: msg.source || 'https://gbf.wiki/Main_Page' };
+        return s;
+      });
+      sendResponse({ ok: true, state });
       return;
     }
     if (msg.type === 'TOGGLE_TASK') {
@@ -407,6 +505,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       const p = msg.payload || {};
       const state = await updateLiveState(s => {
         if (typeof p.blhxfyDetected === 'boolean') s.blhxfyDetected = p.blhxfyDetected;
+        if (typeof p.contentUrl === 'string' && p.contentUrl) s.contentInjectedUrl = p.contentUrl;
         if (typeof p.badgeAppliedCount === 'number') s.lastBadgeAppliedCount = p.badgeAppliedCount;
         if (typeof p.textTranslatedCount === 'number') s.lastTextTranslatedCount = p.textTranslatedCount;
         if (p.syncProgress) s.syncProgress = p.syncProgress;

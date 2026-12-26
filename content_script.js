@@ -179,25 +179,36 @@
     if (!dict.length) return 0;
 
     let hitCount = 0;
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
-    let node;
-    while ((node = walker.nextNode())) {
-      const parent = node.parentElement;
-      if (!parent || /^(SCRIPT|STYLE|TEXTAREA|INPUT)$/.test(parent.tagName)) continue;
-      if (parent.closest('#gbf-nav-gacha-host, .gbf-nav-native-badge')) continue;
-      const orig = node.nodeValue;
-      if (!orig || orig.trim().length < 2) continue;
-      // 只在包含日文假名/常用日文汉字关键词时遍历替换，极致省 CPU
-      if (!/[\u3040-\u30ff\u4e00-\u9faf]|FP|AP|BP|SKIP/i.test(orig)) continue;
-      let next = orig;
-      for (const [jp, zh] of dict) {
-        if (next.includes(jp)) next = next.split(jp).join(zh);
+    const walkRoot = (container) => {
+      if (!container) return;
+      const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, null);
+      let node;
+      while ((node = walker.nextNode())) {
+        const parent = node.parentElement;
+        if (!parent || /^(SCRIPT|STYLE|TEXTAREA|INPUT)$/.test(parent.tagName)) continue;
+        if (parent.closest('#gbf-nav-gacha-host, #gbf-nav-exp-host, .gbf-nav-native-badge')) continue;
+        const orig = node.nodeValue;
+        if (!orig || orig.trim().length < 2) continue;
+        if (!/[\u3040-\u30ff\u4e00-\u9faf]|FP|AP|BP|SKIP/i.test(orig)) continue;
+        let next = orig;
+        for (const [jp, zh] of dict) {
+          if (next.includes(jp)) next = next.split(jp).join(zh);
+        }
+        if (next !== orig) {
+          node.nodeValue = next;
+          hitCount++;
+        }
       }
-      if (next !== orig) {
-        node.nodeValue = next;
-        hitCount++;
+      // 递归扫描游戏内可能存在的开放 ShadowRoot
+      if (container.querySelectorAll) {
+        container.querySelectorAll('*').forEach(el => {
+          if (el.shadowRoot && el.id !== 'gbf-nav-gacha-host' && el.id !== 'gbf-nav-exp-host') {
+            walkRoot(el.shadowRoot);
+          }
+        });
       }
-    }
+    };
+    walkRoot(root);
     return hitCount;
   }
 
@@ -537,7 +548,7 @@
       const domUnclaimed = detectDomUnclaimedCount();
       const domEvents = detectDomEvents();
       const domWd = detectDomWaterDrop();
-      const payload = { badgeAppliedCount, textTranslatedCount };
+      const payload = { badgeAppliedCount, textTranslatedCount, contentUrl: location.href };
       if (typeof domUnclaimed === 'number') payload.unclaimedRaidCount = domUnclaimed;
       if (domEvents.length > 0) payload.liveEvents = domEvents;
       if (domWd) payload.waterDrop = domWd;
@@ -572,7 +583,11 @@
       }
     });
 
-    chrome.runtime.onMessage.addListener((msg) => {
+    chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+      if (msg.type === 'PING') {
+        sendResponse({ ok: true, url: location.href });
+        return true;
+      }
       if (msg.type === 'SETTINGS_UPDATED' && msg.settings) {
         settings = { ...settings, ...msg.settings };
         removeGachaPopup();

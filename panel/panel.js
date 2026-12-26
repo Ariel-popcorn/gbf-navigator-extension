@@ -18,6 +18,10 @@
   let invQuery = '';
   let invElement = 'all';
   let invOnlyOwned = false;
+  let teamsFreshOnly = true; // 默认严格只看近 2 年（当前年份-1 ~ 当前年份，即 2025-2026）时效核验攻略！
+
+  const CUR_YEAR = new Date().getFullYear();
+  const MIN_FRESH_YEAR = CUR_YEAR - 1;
 
   const $ = (sel) => document.querySelector(sel);
   const esc = (s) => String(s || '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
@@ -178,25 +182,44 @@
       </div>
     `;
 
-    // 真实当期活动（刷取活动 / 任务活动 / 减半）
+    // 合并展示：Wiki 权威活动时间表（带起止时间与 Wiki 溯源）+ 游戏内实时横幅活动
+    const wikiEvs = Array.isArray(state.wikiEvents) ? state.wikiEvents : [];
     const liveEvs = Array.isArray(state.liveEvents) ? state.liveEvents : [];
-    const eventsHtml = liveEvs.length > 0
-      ? liveEvs.map(ev => `
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:5px 0;border-bottom:1px solid rgba(43,61,87,0.45);">
-            <div style="min-width:0;flex:1;">
-              <strong style="color:${ev.kind === '刷取活动' ? '#ff9c9c' : '#8ed0ff'};">[${esc(ev.kind || '活动')}]</strong>
-              <span>${esc(ev.name)}</span>
-            </div>
-            <div style="display:flex;align-items:center;gap:5px;white-space:nowrap;">
-              <span style="font-size:10px;color:var(--text-gold);">${esc(ev.remain || '进行中')}</span>
-              <button class="btn btn-sm btn-gold" data-nav-route="${esc(ev.route)}">直达↗</button>
-            </div>
-          </div>
-        `).join('')
-      : `<div style="font-size:11px;color:var(--text-muted);display:flex;justify-content:space-between;align-items:center;">
-           <span>尚未读取游戏内当期活动（点上方「一键自动读取」或切回主页即抓取当前全部刷取/任务活动）</span>
-           <button class="btn btn-sm" data-nav-route="mypage">主页↗</button>
-         </div>`;
+    const wikiEvHtml = wikiEvs.map(ev => `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:5px 0;border-bottom:1px solid rgba(43,61,87,0.45);">
+        <div style="min-width:0;flex:1;">
+          <strong style="color:${ev.kind === '刷取活动' ? '#ff9c9c' : '#8ed0ff'};">[${esc(ev.kind || ev.status || '活动')}]</strong>
+          <a href="${esc(ev.url)}" target="_blank" rel="noopener">${esc(ev.name)} ↗</a>
+          <div style="font-size:10px;color:var(--text-muted);">时间表：${esc(ev.schedule || ev.remain)} ｜ 溯源：${esc(ev.sourceSite || 'gbf.wiki')}</div>
+        </div>
+      </div>
+    `).join('');
+    const gameEvHtml = liveEvs.map(ev => `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:5px 0;border-bottom:1px solid rgba(43,61,87,0.45);">
+        <div style="min-width:0;flex:1;">
+          <strong style="color:${ev.kind === '刷取活动' ? '#ff9c9c' : '#8ed0ff'};">[游戏内·${esc(ev.kind || '活动')}]</strong>
+          <span>${esc(ev.name)}</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:5px;white-space:nowrap;">
+          <span style="font-size:10px;color:var(--text-gold);">${esc(ev.remain || '进行中')}</span>
+          <button class="btn btn-sm btn-gold" data-nav-route="${esc(ev.route)}">直达↗</button>
+        </div>
+      </div>
+    `).join('');
+
+    const eventsHtml = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px;">
+        <span style="font-size:10.5px;color:var(--text-gold);">
+          Wiki 活动时间表${state.wikiEventsMeta?.syncedAt ? `（已同步 ${esc(state.wikiEventsMeta.syncedAt)}）` : '（未同步）'}
+        </span>
+        <div style="display:flex;gap:4px;">
+          <button id="syncWikiEventsBtn" class="btn btn-sm btn-gold">同步 Wiki</button>
+          <a class="btn btn-sm" href="https://gbf.wiki/Main_Page" target="_blank" rel="noopener">开 Wiki 自动抓表↗</a>
+        </div>
+      </div>
+      ${wikiEvHtml || gameEvHtml || `<div style="font-size:11px;color:var(--text-muted);">暂无活动数据：点右上角「同步 Wiki」或在浏览器打开一次 <strong>gbf.wiki/Main_Page</strong> / <strong>gbf.huijiwiki.com</strong>，插件会自动把完整活动起止时间表抓进来！</div>`}
+      ${wikiEvHtml && gameEvHtml ? `<div style="margin-top:5px;font-size:10px;color:var(--text-muted);">── 游戏内当前入口 ──</div>${gameEvHtml}` : ''}
+    `;
 
     const taskEntries = Object.entries(state.tasks || {});
     const tasksHtml = taskEntries.map(([id, t]) => `
@@ -542,46 +565,108 @@
              尚未采集到材料库存。<br/>点上方 <strong>[去录材料 /#item ↗]</strong> 打开游戏道具/素材页即自动同步！
            </div>`;
     } else if (invSubTab === 'teams') {
-      // 按玩家真实仓库匹配全部 68 Boss × 225 套可溯源攻略站配队！
+      // 按玩家真实仓库匹配 68 Boss × 225 套可溯源攻略站配队（默认严格限定近 2 年：当前年份-1 ~ 当前年份，即 2025-2026！）
+      // 卡片样式按玩家要求：主角职业 + 角色头像卡（红框「核心」标）+ 武器盘图标条 + 召唤石盘图标条 + 精确溯源日期！
       const flatSetups = [];
       for (const b of IDX.bosses || []) {
         for (const s of b.setups || []) {
+          const isFresh = s.year >= MIN_FRESH_YEAR && s.year <= CUR_YEAR;
+          if (teamsFreshOnly && !isFresh) continue;
           if (invElement !== 'all' && s.el && s.el !== invElement) continue;
-          const hay = `${b.zh} ${b.en} ${b.group} ${s.title} ${s.chars.map(c => c.name + ' ' + c.orig).join(' ')}`.toLowerCase();
+          const hay = `${b.zh} ${b.en} ${b.group} ${s.title} ${s.job} ${s.chars.map(c => c.name + ' ' + c.orig).join(' ')}`.toLowerCase();
           if (q && !hay.includes(q)) continue;
           const trackable = s.chars.filter(c => c.id);
           const hit = trackable.filter(c => ownedSet.has(c.id)).length;
           const total = trackable.length || s.chars.length;
-          flatSetups.push({ boss: b, setup: s, hit, total, ratio: total ? hit / total : 0 });
+          flatSetups.push({ boss: b, setup: s, hit, total, isFresh, ratio: total ? hit / total : 0 });
         }
       }
-      flatSetups.sort((a, b) => b.ratio - a.ratio || b.hit - a.hit);
+      flatSetups.sort((a, b) => Number(b.isFresh) - Number(a.isFresh) || b.ratio - a.ratio || b.hit - a.hit);
 
-      listHtml = flatSetups.slice(0, 30).map(({ boss, setup, hit, total }) => {
+      const filterNotice = `
+        <div class="box dashed-gold" style="padding:6px 8px;display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:10.5px;">
+          <span style="color:var(--text-gold);">
+            时效门控：<strong>${teamsFreshOnly ? `严格仅看 ${MIN_FRESH_YEAR}–${CUR_YEAR} 现环境（${flatSetups.length} 套）` : `全部存档含旧攻略（${flatSetups.length} 套）`}</strong>
+          </span>
+          <button id="toggleFreshOnlyBtn" class="btn btn-sm ${teamsFreshOnly ? 'btn-gold' : ''}">
+            ${teamsFreshOnly ? `${MIN_FRESH_YEAR}-${CUR_YEAR} 严格✓` : '点此切回近2年'}
+          </button>
+        </div>
+      `;
+
+      listHtml = filterNotice + (flatSetups.slice(0, 20).map(({ boss, setup, hit, total, isFresh }) => {
         const full = total > 0 && hit === total;
         const bossIcon = boss.iconFile ? assetUrl(`assets/icons/${boss.iconFile}`) : assetUrl('assets/icon-48.png');
+
+        // 1. 图文角色卡条（主角 + 最多 5 名角色，红框「核心」标 + 绿标已持有）
+        const jobCard = `
+          <div class="unit-card">
+            <img src="${bossIcon}" onerror="this.src='${assetUrl('assets/icon-48.png')}'" alt="" />
+            <div class="unit-name" title="${esc(setup.job || '主角')}">${esc(setup.job || '主角')}</div>
+          </div>
+        `;
+        const charCards = setup.chars.slice(0, 5).map(c => {
+          const has = Boolean(c.id && ownedSet.has(c.id));
+          const cIcon = c.id ? gbfCdnIcon('char', c.id) : assetUrl('assets/icon-48.png');
+          return `
+            <div class="unit-card ${c.core ? 'is-core' : ''} ${has ? 'is-owned' : ''}" title="${esc(c.name)} (${esc(c.orig)})">
+              ${c.core ? '<span class="unit-core-tag">核心</span>' : ''}
+              ${has ? '<span class="unit-own-tag">✓</span>' : ''}
+              <img src="${cIcon}" onerror="this.src='${assetUrl('assets/icon-48.png')}'" alt="" />
+              <div class="unit-name">${dynamicHoverSpan({ kind: '角色', id: c.id, name: c.name, sub: `${c.core ? '核心位' : '灵活位'} · ${has ? '仓库已有✓' : '未持有'}`, desc: c.orig, icon: cIcon })}</div>
+            </div>
+          `;
+        }).join('');
+
+        // 2. 武器盘建议条
+        const weapHtml = (setup.weapons && setup.weapons.length > 0) ? `
+          <div class="grid-strip-label">武器盘建议（${setup.weapons.length} 类 · 悬浮看武器实图）</div>
+          <div class="weapon-strip">
+            ${setup.weapons.slice(0, 10).map(w => {
+              const wIcon = w.id ? gbfCdnIcon('weapon', w.id) : assetUrl('assets/icon-48.png');
+              return `
+                <div class="weapon-card ${w.core ? 'is-core' : ''}">
+                  ${w.count > 1 ? `<span class="weapon-cnt">×${w.count}</span>` : ''}
+                  <img src="${wIcon}" onerror="this.src='${assetUrl('assets/icon-48.png')}'" alt="" />
+                  <div class="unit-name">${dynamicHoverSpan({ kind: '武器', id: w.id, name: w.name, sub: `${w.count}把${w.role ? ' · ' + w.role : ''}`, desc: w.orig, icon: wIcon })}</div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        ` : `<div style="margin-top:5px;font-size:10px;color:var(--text-muted);">※ 原攻略帖未逐格列出武器盘（请点下方原出处查看文字说明）</div>`;
+
+        // 3. 召唤石盘建议条
+        const summHtml = (setup.summons && setup.summons.length > 0) ? `
+          <div class="grid-strip-label">召唤石盘建议</div>
+          <div class="summon-strip">
+            ${setup.summons.slice(0, 5).map(sm => {
+              const sIcon = sm.id ? gbfCdnIcon('summon', sm.id) : assetUrl('assets/icon-48.png');
+              return `
+                <div class="summon-card">
+                  <img src="${sIcon}" onerror="this.src='${assetUrl('assets/icon-48.png')}'" alt="" />
+                  <div class="unit-name">${dynamicHoverSpan({ kind: '召唤石', id: sm.id, name: sm.name, sub: sm.slot || '召唤位', desc: sm.orig, icon: sIcon })}</div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        ` : '';
+
         return `
           <div class="box ${full ? 'accent-green' : 'accent-cyan'}">
-            <div style="display:flex;gap:8px;align-items:flex-start;">
-              <img class="inv-thumb" src="${bossIcon}" onerror="this.src='${assetUrl('assets/icon-48.png')}'" alt="" />
-              <div style="flex:1;min-width:0;">
-                <div style="font-size:11.5px;font-weight:700;color:${full ? '#7af0b3' : 'var(--text-gold)'};">
-                  [${hit}/${total} ${full ? '齐活可直接抄' : `缺 ${total - hit}`}] ${dynamicHoverSpan({ kind: 'Boss', id: boss.id, name: boss.zh, sub: boss.group, desc: boss.en, icon: bossIcon })}
-                </div>
-                <div style="font-size:11px;margin-top:2px;">${esc(setup.title)}</div>
-                <div style="margin-top:4px;display:flex;flex-wrap:wrap;gap:5px;font-size:10.5px;">
-                  ${setup.chars.map(c => {
-                    const has = c.id && ownedSet.has(c.id);
-                    const cIcon = c.id ? gbfCdnIcon('char', c.id) : assetUrl('assets/icon-48.png');
-                    return `<span>${dynamicHoverSpan({ kind: '角色', id: c.id, name: c.name, sub: has ? '仓库已持有 ✓' : '暂未持有', desc: c.orig, icon: cIcon })}<span style="color:${has ? '#7af0b3' : '#ff8a8a'};">${has ? '✓' : '(缺)'}</span></span>`;
-                  }).join(' ')}
-                </div>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+              <div style="font-size:11.5px;font-weight:700;color:${full ? '#7af0b3' : 'var(--text-gold)'};">
+                [${hit}/${total} ${full ? '齐活' : `缺${total - hit}`}] ${dynamicHoverSpan({ kind: 'Boss', id: boss.id, name: boss.zh, sub: boss.group, desc: boss.en, icon: bossIcon })}
               </div>
+              <span class="${isFresh ? 'fresh-badge' : 'stale-badge'}">${isFresh ? `${setup.year} 现环境✓` : '旧版/未标年'}</span>
             </div>
+            <div style="font-size:10.5px;color:var(--text-muted);margin-top:2px;">${esc(setup.title)}</div>
+            <div class="party-strip">${jobCard}${charCards}</div>
+            ${weapHtml}
+            ${summHtml}
             ${provenanceHtml(setup.source)}
           </div>
         `;
-      }).join('') || `<div class="box" style="color:var(--text-muted);text-align:center;">未找到匹配配队，换个 Boss 关键词试试（如：火M3 / 天元 / 六龙 / 极巴）</div>`;
+      }).join('') || `<div class="box" style="color:var(--text-muted);text-align:center;">未找到 ${MIN_FRESH_YEAR}-${CUR_YEAR} 匹配配队，换个 Boss 关键词试试（如：火M3 / 天元 / 六龙 / 极巴）</div>`);
     }
 
     const bagW = Object.values(inv.weapons || {}).filter(w => !w.loc || w.loc === '背包').length;
@@ -640,10 +725,13 @@
     const placement = settings.imageBadgePlacement || 'bottom';
 
     return `
-      <div class="ribbon">实时汉化状态 & 2026 缺漏补翻</div>
+      <div class="ribbon">实时汉化诊断 & 2026 缺漏补翻</div>
       <div class="box accent-green">
+        <div style="font-size:11px;margin-bottom:4px;">
+          <strong>[注入诊断]</strong> ${state.contentInjectedUrl ? `<span style="color:#7af0b3;">● 已连接游戏页 ✓</span>` : `<span style="color:#ff9494;">○ 尚未注入当前游戏页（请点下方「强制注入汉化」！）</span>`}
+        </div>
         <div style="font-size:11px;margin-bottom:6px;">
-          <strong>[探测结果]</strong> ${blh ? '<span style="color:#7af0b3;">已装 BLHXFY → 自动切为「仅 2026 补漏模式」✓</span>' : '<span style="color:#ffd369;">未检测到 BLHXFY → 已开启「内置基础界面汉化 + 2026 补漏」✓</span>'}
+          <strong>[模式]</strong> ${blh ? '<span style="color:#7af0b3;">已装 BLHXFY → 仅 2026 补漏模式 ✓</span>' : '<span style="color:#ffd369;">未装 BLHXFY → 内置高频汉化 + 2026 补漏 ✓</span>'}
         </div>
         <div style="font-size:10.5px;color:#8ed0ff;margin-bottom:6px;">
           当前游戏页实时生效：已汉化 <strong>${state.lastTextTranslatedCount || 0}</strong> 处文本 ｜ 已贴 <strong>${state.lastBadgeAppliedCount || 0}</strong> 个原风中文角标
@@ -655,7 +743,7 @@
             <button class="seg-btn ${!settings.translationEnabled ? 'active' : ''}" data-set-trans="off">关闭</button>
           </div>
         </div>
-        <button id="forceRescanBtn" class="btn btn-sm btn-gold btn-block" style="margin-top:6px;">立即重新扫描并汉化当前游戏页</button>
+        <button id="forceRescanBtn" class="btn btn-sm btn-gold btn-block" style="margin-top:6px;">⚡ 强制注入并立即汉化当前游戏页</button>
       </div>
 
       <div class="ribbon">游戏内高频图片 · 原风中文角标</div>
@@ -1116,11 +1204,31 @@
       });
     }
 
+    const syncWikiBtn = root.querySelector('#syncWikiEventsBtn');
+    if (syncWikiBtn) {
+      syncWikiBtn.addEventListener('click', async () => {
+        syncWikiBtn.textContent = '拉取中...';
+        const res = await sendMsg({ type: 'SYNC_WIKI_EVENTS' });
+        if (res.ok) {
+          syncWikiBtn.textContent = `已同步 ${res.count} 项✓`;
+          setTimeout(() => loadAll(), 300);
+        } else {
+          syncWikiBtn.textContent = '需先点右侧开 Wiki↗';
+        }
+      });
+    }
+
+    const freshBtn = root.querySelector('#toggleFreshOnlyBtn');
+    if (freshBtn) {
+      freshBtn.addEventListener('click', () => { teamsFreshOnly = !teamsFreshOnly; render(); });
+    }
+
     const rescanBtn = root.querySelector('#forceRescanBtn');
     if (rescanBtn) {
       rescanBtn.addEventListener('click', async () => {
-        rescanBtn.textContent = '已触发扫描...';
-        await sendMsg({ type: 'FORCE_RESCAN' });
+        rescanBtn.textContent = '正在强制注入并汉化...';
+        const res = await sendMsg({ type: 'FORCE_INJECT_GAME' });
+        rescanBtn.textContent = res.ok ? `已注入 ${res.injected} 个游戏页 ✓` : '未找到已打开的游戏标签页';
         setTimeout(() => loadAll(), 500);
       });
     }
