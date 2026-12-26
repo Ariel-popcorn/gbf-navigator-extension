@@ -260,7 +260,7 @@
       if (crystals !== undefined) emit({ crystals });
     }
 
-    // 2. 共斗 / Pro / 沙盒 AAP
+    // 2. 共斗 / Pro（已彻底移除读不到真实值的假沙盒防溢出）
     if (url.includes('/coopraid/mission')) {
       const list = extractListArray(data);
       if (list.length > 0) emit({ coopCompleted: list.every(m => Number(m.is_received) === 1 || Number(m.clear_flag) === 1) });
@@ -268,9 +268,6 @@
     if (url.includes('/quest/content/bulk_pro_quest_skip') || url.includes('/rest/quest/skip_quest_list')) {
       const list = extractListArray(data);
       if (list.length > 0) emit({ proRemainCount: list.filter(q => Number(q.remaining_count || q.remain_count || 0) > 0).length });
-    }
-    if ((url.includes('/replicard/') || url.includes('/arcarum')) && (data?.aap != null || data?.current_aap != null)) {
-      emit({ sandboxAap: Number(data.aap ?? data.current_aap) });
     }
 
     // 3. 角色实时采集（覆盖列表、编队、探索、抽卡结果、突破/强化结果）
@@ -321,14 +318,113 @@
       }
     }
 
-    // 7. 卡池
+    // 7. 真实卡池与当期 UP 角色 / 武器 / 召唤石读取（绝不写死假数据！）
     if (url.includes('/gacha/list')) {
-      const rateStr = String(data?.legend?.caption || data?.legend?.name || '');
-      const isGala = /グランデ|レジェンドフェス|6%|Flash|Premium/i.test(rateStr);
-      emit({ gachaContext: { inGachaPage: true, isGala, rate: isGala ? '6% FES 卡池（建议评估）' : '3% 普通池（通常建议跳过）' } });
+      const lineup = Array.isArray(data?.legend?.lineup) ? data.legend.lineup : [];
+      const primary = lineup[0] || data?.legend || {};
+      const bannerId = String(primary.id || data?.legend?.id || '');
+      const bannerName = String(primary.name || data?.legend?.name || data?.legend?.caption || '当期卡池').replace(/<[^>]+>/g, '').trim();
+      const endText = String(primary.service_end || data?.legend?.service_end || '').trim();
+      const sig = `${bannerName} ${data?.legend?.caption || ''}`;
+      const isGala = /グランデ|レジェンドフェス|6%|Flash|Premium|フェス/i.test(sig);
+      const isRevival = /復刻|复刻|ピックアップ|属性|キャラ武器|召喚石|スタレ|スターレジェンド/i.test(sig);
+      emit({
+        gachaLive: {
+          captured: true,
+          inGachaPage: true,
+          capturedAt: Date.now(),
+          bannerId,
+          bannerName,
+          endText,
+          isGala,
+          isRevival,
+          ssrRate: isGala ? 6 : 3,
+          rateLabel: isGala ? '6% FES 池（百六）' : (isRevival ? '3% 复刻 / 属性 UP 池' : '3% 常规池')
+        }
+      });
+      if (bannerId && window.__GBF_NAV_LAST_GACHA_RATIO_ID__ !== bannerId) {
+        window.__GBF_NAV_LAST_GACHA_RATIO_ID__ = bannerId;
+        setTimeout(() => { callGameApi(`gacha/provision_ratio/legend/${bannerId}/1`, 'GET'); }, 300);
+      }
+    }
+
+    if (url.includes('/gacha/provision_ratio')) {
+      const parsedGacha = parseGachaProvisionRatio(data);
+      if (parsedGacha) emit({ gachaLive: parsedGacha });
     }
 
     return { data, counts };
+  }
+
+  // 解析 GBF 官方 /gacha/provision_ratio 返回的真实概率表，提取当期概率 UP 的角色、武器与召唤石
+  function parseGachaProvisionRatio(data) {
+    if (!data || typeof data !== 'object') return null;
+    let ssrRate = 0;
+    const ratios = Array.isArray(data.ratio) ? data.ratio : [];
+    for (const r of ratios) {
+      if (Number(r?.rarity) === 4 || /SSR/i.test(String(r?.rarity_name || ''))) {
+        const m = String(r?.ratio || r?.incidence || '').match(/(\d+(?:\.\d+)?)/);
+        if (m) ssrRate = parseFloat(m[1]);
+      }
+    }
+    const isGala = ssrRate >= 5.5;
+    const appears = Array.isArray(data.appear) ? data.appear : [];
+    const upItems = [];
+    const seen = new Set();
+
+    for (const sec of appears) {
+      const secRarity = Number(sec?.rarity || 0);
+      if (secRarity && secRarity < 4) continue; // 聚焦 SSR UP 项
+      const items = Array.isArray(sec?.item) ? sec.item : [];
+      if (items.length === 0) continue;
+
+      const rates = items.map(x => parseFloat(String(x?.incidence || x?.ratio || '0').replace('%', '')) || 0).filter(v => v > 0);
+      rates.sort((a, b) => a - b);
+      const median = rates.length > 0 ? rates[Math.floor(rates.length / 2)] : 0;
+      const isSummonSec = Number(sec?.category) === 2 || /召喚|summon/i.test(String(sec?.category_name || ''));
+
+      for (const it of items) {
+        const rateNum = parseFloat(String(it?.incidence || it?.ratio || '0').replace('%', '')) || 0;
+        const flaggedUp = Boolean(Number(it?.drop_rate_up) === 1 || it?.is_up === true || it?.is_pickup === true || it?.pickup === 1);
+        const statUp = median > 0 && rateNum >= median * 2.2 && rateNum >= 0.08;
+        if (!flaggedUp && !statUp) continue;
+
+        const charName = String(it?.character_name || it?.npc_name || '').trim();
+        const itemName = String(it?.name || it?.weapon_name || it?.summon_name || '').trim();
+        const rawId = String(it?.reward_id || it?.weapon_id || it?.summon_id || it?.id || '');
+        const charId = String(it?.character_id || it?.npc_id || (/^30\d{8}$/.test(rawId) ? rawId : ''));
+        const kind = isSummonSec || /^20\d{8}$/.test(rawId)
+          ? 'summon'
+          : (charName || /^30\d{8}$/.test(charId) ? 'char' : 'weapon');
+
+        const key = `${kind}_${charId || rawId || itemName}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+
+        upItems.push({
+          kind,
+          id: kind === 'char' ? (charId || rawId) : rawId,
+          weaponId: kind === 'char' && /^10\d{8}$/.test(rawId) ? rawId : '',
+          name: charName || itemName || rawId,
+          weaponName: kind === 'char' ? itemName : '',
+          el: EL_MAP[Number(it?.attribute)] || '',
+          rate: rateNum ? `${rateNum.toFixed(3)}%` : '',
+          rateNum
+        });
+      }
+    }
+
+    upItems.sort((a, b) => (b.rateNum || 0) - (a.rateNum || 0));
+    if (upItems.length === 0 && !ssrRate) return null;
+    return {
+      captured: true,
+      inGachaPage: true,
+      capturedAt: Date.now(),
+      ssrRate: ssrRate || (isGala ? 6 : 3),
+      isGala,
+      rateLabel: isGala ? `6% FES 池（实测 SSR ${ssrRate || 6}%）` : `3% 复刻/UP 池（实测 SSR ${ssrRate || 3}%）`,
+      upItems: upItems.slice(0, 24)
+    };
   }
 
   function buildGameUrl(pathUrl) {

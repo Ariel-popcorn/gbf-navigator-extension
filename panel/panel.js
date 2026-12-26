@@ -33,6 +33,7 @@
   let activeTab = 'today';
   let showElementPicker = false;
   let showAddRaidForm = false;
+  let showAddTaskForm = false;
   let invSubTab = 'chars'; // 'chars' | 'weapons' | 'summons' | 'materials' | 'teams'
   let invLocFilter = 'all'; // 'all' | 'bag' | 'stash'
   let invQuery = '';
@@ -268,12 +269,29 @@
           <span class="task-check">${t.done ? '✓' : ''}</span>
           <span class="task-text">${esc(t.label)}</span>
         </div>
-        <div style="display:flex;align-items:center;gap:6px;">
+        <div style="display:flex;align-items:center;gap:4px;">
+          <span style="font-size:9.5px;color:${t.autoSynced ? '#7af0b3' : 'var(--text-muted)'};">${t.autoSynced ? '自动✓' : '手动'}</span>
           <span class="task-reward">${esc(t.reward)}</span>
           ${t.route ? `<button class="btn btn-sm btn-gold" data-nav-route="${esc(t.route)}">直达↗</button>` : ''}
+          ${t.custom ? `<button class="btn btn-sm" data-task-del="${esc(id)}">×</button>` : ''}
         </div>
       </div>
     `).join('');
+
+    const addTaskFormHtml = showAddTaskForm ? `
+      <div style="margin-top:8px;padding-top:8px;border-top:1px dashed var(--border-gold-dim);display:flex;flex-direction:column;gap:6px;">
+        <input id="newTaskLabel" class="search-input" type="text" placeholder="任务名称（如：每周荣誉上限 / 每月勋章兑换）" />
+        <div style="display:flex;gap:6px;">
+          <select id="newTaskPeriod" class="search-input" style="width:82px;">
+            <option value="daily">每日</option>
+            <option value="weekly">每周</option>
+            <option value="monthly">每月</option>
+          </select>
+          <input id="newTaskRoute" class="search-input" type="text" value="mypage" placeholder="直达路由（如 shop）" />
+          <button id="saveNewTaskBtn" class="btn btn-sm btn-gold" style="white-space:nowrap;">保存</button>
+        </div>
+      </div>
+    ` : '';
 
     const dailyRaids = Array.isArray(state.dailyRaids) ? state.dailyRaids : [];
     const dailyRaidsHtml = dailyRaids.map(r => {
@@ -331,14 +349,21 @@
         ${addRaidFormHtml}
       </div>
 
-      <div class="ribbon">日 / 周 / 月宝晶石与沙盒待办（距 04:00 剩 <span id="resetClock">${timeToJstReset()}</span>）</div>
-      <div class="box accent-cyan">${tasksHtml}</div>
+      <div class="ribbon">日 / 周 / 月宝晶石待办（手动打卡 + 直达↗ · 04:00 周期重置，距重置 <span id="resetClock">${timeToJstReset()}</span>）</div>
+      <div class="box accent-cyan">
+        ${tasksHtml}
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:7px;">
+          <span style="font-size:10px;color:var(--text-muted);">共斗进游戏页自动打勾；其余项支持手动打卡或增删</span>
+          <button id="toggleAddTaskBtn" class="btn btn-sm btn-gold">${showAddTaskForm ? '收起' : '+ 自定义待办'}</button>
+        </div>
+        ${addTaskFormHtml}
+      </div>
 
       <div class="box dashed-gold" style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
         <div style="font-size:11px;color:var(--text-gold);">
           实时连接：<strong>${state.hasLiveGameData ? '已接入游戏 ✓' : '待同步（请切至「仓库」同步）'}</strong>
         </div>
-        <a class="btn btn-sm btn-gold" href="${esc(settings.guideSiteUrl || CAT.guideSiteUrl)}" target="_blank" rel="noopener">2026攻略站 ↗</a>
+        <a class="btn btn-sm btn-gold" href="${esc(CAT.externalRefs?.huijiWiki || 'https://gbf.huijiwiki.com/')}" target="_blank" rel="noopener">灰机中文 Wiki ↗</a>
       </div>
     `;
   }
@@ -432,16 +457,58 @@
         </div>
       `;
     } else {
+      const ownedChars = state.inventory?.chars || {};
+      const evalMilestone = (elKey, ms) => {
+        const s = real.byEl[elKey];
+        if (!real.hasSynced) return { tag: '待同步', color: 'var(--text-muted)' };
+        const ck = ms.check || {};
+        if (ck.type === 'm3') {
+          if (s.m3Full >= (ck.minFull || 4)) return { tag: `已达成 ✓ (${s.m3Full}满突)`, color: '#7af0b3' };
+          if (s.m3Count > 0) return { tag: `进行中 (${s.m3Full}/${ck.minFull || 4}满突)`, color: '#e5c372' };
+          return { tag: '待刷取', color: '#ff9494' };
+        }
+        if (ck.type === 'char') {
+          const hit = (ck.ids || []).filter(id => ownedChars[id]);
+          if (hit.length > 0) {
+            const flb = hit.filter(id => Number(ownedChars[id]?.uncap || 0) >= 5).length;
+            return flb > 0
+              ? { tag: `已终突 ✓ (${hit.length}/${ck.ids.length})`, color: '#7af0b3' }
+              : { tag: `已加入待终突 (${hit.length}/${ck.ids.length})`, color: '#e5c372' };
+          }
+          return { tag: '未加入', color: '#ff9494' };
+        }
+        if (ck.type === 'opus') {
+          if (s.opusMaxLv >= 230) return { tag: `已超越 Lv${s.opusMaxLv} ✓`, color: '#7af0b3' };
+          if (s.opusMaxLv >= (ck.minLv || 200)) return { tag: `已 Lv${s.opusMaxLv}（可冲230）`, color: '#e5c372' };
+          return { tag: s.opusCount > 0 ? `Lv${s.opusMaxLv} 待终突` : '待制作', color: '#ff9494' };
+        }
+        if (ck.type === 'drac') {
+          return s.dracCount >= (ck.minCount || 1)
+            ? { tag: `已持有 ${s.dracCount} 把 ✓`, color: '#7af0b3' }
+            : { tag: '待补龙武', color: '#ff9494' };
+        }
+        return { tag: '参考', color: 'var(--text-muted)' };
+      };
+
       const roadmapsHtml = selectedEls.map(el => `
         <div class="box" style="border-left:3px solid ${el.color};">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
             <span class="gbf-art" style="font-size:13px;color:${el.color};">[${el.name}] ${esc(el.plan.priority)}</span>
-            <button class="btn btn-sm" data-track-el="${el.key}">追踪缺口</button>
+            <button class="btn btn-sm btn-gold" data-track-el="${el.key}">追踪缺口↗</button>
           </div>
-          <div style="margin-top:6px;font-size:11px;">
-            <div>• <strong>贤者：</strong>${el.plan.evokers.map(x => `${entitySpan(x.entityKey, x.name)}（${esc(x.note)}）`).join(' → ')}</div>
-            <div style="margin-top:3px;">• <strong>天人：</strong>${el.plan.eternals.map(x => `${entitySpan(x.entityKey, x.name)}（${esc(x.note)}）`).join(' / ')}</div>
-            <div style="margin-top:3px;">• <strong>武器：</strong>${el.plan.weapons.map(x => `${entitySpan(x.entityKey, x.name)}（${esc(x.note)}）`).join(' → ')}</div>
+          <div style="margin-top:6px;display:flex;flex-direction:column;gap:5px;font-size:11px;">
+            ${(el.plan.milestones || []).map(ms => {
+              const st = evalMilestone(el.key, ms);
+              return `
+                <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px;padding:3px 0;border-bottom:1px dashed rgba(43,61,87,0.5);">
+                  <div style="flex:1;min-width:0;">
+                    <strong style="color:var(--text-gold);">${esc(ms.stage)}：</strong>
+                    <span>${entitySpan(ms.entityKey, ms.text)}</span>
+                  </div>
+                  <span style="white-space:nowrap;font-size:10px;font-weight:700;color:${st.color};">[${esc(st.tag)}]</span>
+                </div>
+              `;
+            }).join('')}
           </div>
           ${provenanceHtml(el.plan.source)}
         </div>
@@ -525,7 +592,7 @@
         ${fmtCoreRow('ultima_weapon', '终极武器（U武 / 欧米茄）', real.coreSummary.ultima)}
         ${fmtCoreRow('dark_opus', '终末神器（法武）', real.coreSummary.opus)}
         ${fmtCoreRow('draconic_weapon', '龙之武器（龙武）', real.coreSummary.drac)}
-        ${fmtCoreRow('', '极星器（团战极星）', real.coreSummary.celestial)}
+        ${fmtCoreRow('celestial_weapon', '极星器（团战极星）', real.coreSummary.celestial)}
       </div>
     `;
   }
@@ -536,61 +603,125 @@
     `).join('')}</div>`;
   }
 
-  // ── Tab 3: 材料缺口（自动联动主攻属性；未选属性时默认推荐 2025-2026 新手通用目标）──
-  function renderMaterials() {
-    const selectedEls = Array.isArray(settings.selectedElements) ? settings.selectedElements : [];
-    const allGoals = Object.values(CAT.goals || {});
-    const filteredGoals = selectedEls.length > 0
-      ? allGoals.filter(g => selectedEls.includes(g.element))
-      : allGoals.filter(g => g.isBeginnerDefault);
-    const pool = filteredGoals.length > 0 ? filteredGoals : allGoals;
-    const goal = pool.find(g => g.id === settings.activeGoalId) || pool[0];
-    const inv = state.materialInventory || {};
+  // ── Tab 3: 2025-2026 五阶段新手→终局缺口阶梯（单一数据源 SSOT：全部库存直读 inventory.materials[itemId]！）──
+  function computeStageReadiness() {
+    const real = computeRealElementStats();
+    const chars = state.inventory?.chars || {};
+    const m3ReadyEls = Object.values(real.byEl).filter(x => x.m3Full >= 3).length;
+    const opus200Els = Object.values(real.byEl).filter(x => x.opusMaxLv >= 200).length;
+    const opus230Els = Object.values(real.byEl).filter(x => x.opusMaxLv >= 230).length;
+    const ultima200 = real.coreSummary.ultima.filter(w => Number(w.level || 0) >= 200).length;
+    const celestialCnt = real.coreSummary.celestial.length;
+    const evokerIds = ['3040168000', '3040167000', '3040164000', '3040166000', '3040162000', '3040169000'];
+    const evokerFlbCnt = evokerIds.filter(id => Number(chars[id]?.uncap || 0) >= 5).length;
+    const eternalIds = ['3040035000', '3040034000', '3040037000', '3040036000', '3040039000'];
+    const eternalUlbs = eternalIds.filter(id => Number(chars[id]?.level || 0) >= 130).length;
 
-    const basisLabel = selectedEls.length > 0
-      ? `联动你的主攻属性（${selectedEls.map(k => CAT.elements.find(e => e.key === k)?.name || k).join(' + ')}）`
-      : '未锁单属 · 依据 2025–2026 新手通用攻略推荐';
+    const status = {
+      stage1: !real.hasSynced ? 'pending' : (m3ReadyEls >= 4 && opus200Els >= 3 ? 'done' : 'active'),
+      stage2: !real.hasSynced ? 'pending' : (ultima200 >= 2 && celestialCnt >= 1 ? 'done' : 'active'),
+      stage3: !real.hasSynced ? 'pending' : (evokerFlbCnt >= 2 ? 'done' : 'active'),
+      stage4: !real.hasSynced ? 'pending' : (real.coreSummary.drac.length >= 2 && opus230Els >= 1 ? 'done' : 'active'),
+      stage5: !real.hasSynced ? 'pending' : (eternalUlbs >= 2 ? 'done' : 'active')
+    };
+    const recommendedStage = ['stage1', 'stage2', 'stage3', 'stage4', 'stage5'].find(k => status[k] !== 'done') || 'stage5';
+    return { hasSynced: real.hasSynced, status, recommendedStage, m3ReadyEls, opus200Els, opus230Els, ultima200, celestialCnt, evokerFlbCnt };
+  }
+
+  function renderMaterials() {
+    const stages = CAT.progressionStages || [];
+    const readiness = computeStageReadiness();
+    const allGoals = Object.values(CAT.goals || {});
+
+    const curGoalObj = CAT.goals?.[settings.activeGoalId] || allGoals[0];
+    const activeStageId = settings.activeStageId || curGoalObj?.stage || readiness.recommendedStage || 'stage3';
+    const stageGoals = allGoals.filter(g => g.stage === activeStageId);
+    const pool = stageGoals.length > 0 ? stageGoals : allGoals;
+    const goal = pool.find(g => g.id === settings.activeGoalId) || pool[0];
+    const phases = Array.isArray(goal.phases) ? goal.phases : [];
+    const phase = phases.find(p => p.id === settings.activePhaseId) || phases[0] || { id: 'default', label: '标准', prereqs: [], materials: [] };
+
+    // SSOT 单一数据源：直接读取 state.inventory.materials[itemId]（绝不读冗余副本！）
+    const rawMats = state.inventory?.materials || {};
+    const matSynced = Object.keys(rawMats).length > 0;
+
+    const stageTabsHtml = stages.map(st => {
+      const isCur = st.id === activeStageId;
+      const isDone = readiness.status[st.id] === 'done';
+      const isRec = readiness.hasSynced && st.id === readiness.recommendedStage;
+      return `
+        <button class="el-chip ${isCur ? 'selected' : ''}" data-stage-id="${st.id}" style="padding:3px 6px;font-size:10px;border-left:2px solid ${isDone ? '#38c780' : isRec ? '#e5c372' : '#2b3d57'};">
+          ${isDone ? '✓ ' : isRec ? '★ ' : ''}${esc(st.short)}
+        </button>
+      `;
+    }).join('');
+
+    const curStageMeta = stages.find(s => s.id === activeStageId) || stages[0];
+    const autoHint = readiness.hasSynced
+      ? `实盘自动定位：M3 已成 ${readiness.m3ReadyEls}/6 属 · 法武200+ ${readiness.opus200Els} 属 · U武5★ ${readiness.ultima200} 把 → 推荐聚焦 <strong>${esc((stages.find(s => s.id === readiness.recommendedStage) || {}).short || '')}</strong>`
+      : '尚未同步仓库：先去「仓库 → 一键读取」同步后，这里将自动标绿你已毕业阶段并直读真实库存。';
 
     const switchBtns = pool.map(g => `
-      <button class="btn btn-sm ${g.id === goal.id ? 'btn-gold' : ''}" data-goal-id="${g.id}">${esc(g.title.split('（')[0].replace(/.*·\s*/, ''))}</button>
+      <button class="btn btn-sm ${g.id === goal.id ? 'btn-gold' : ''}" data-goal-id="${g.id}" data-goal-stage="${g.stage}">${esc(g.title.split('（')[0].replace(/.*·\s*/, ''))}</button>
     `).join('');
 
-    const matRows = goal.materials.map((m, idx) => {
-      const have = Number(inv[m.id] ?? 0);
-      const gap = Math.max(0, m.need - have);
+    const phaseBtns = phases.length > 1
+      ? `<div class="seg-group" style="margin-top:6px;display:flex;flex-wrap:wrap;">${phases.map(p =>
+          `<button class="seg-btn ${p.id === phase.id ? 'active' : ''}" data-phase-id="${esc(p.id)}">${esc(p.label)}</button>`
+        ).join('')}</div>`
+      : '';
+
+    const matRows = (phase.materials || []).map((m, idx) => {
+      const rec = rawMats[String(m.itemId)];
+      const have = matSynced ? Number(rec?.num ?? 0) : null;
+      const gap = have == null ? null : Math.max(0, m.need - have);
       return `
-        <div class="mat-row" data-longpress-mat="${esc(m.id)}" title="长按 0.5 秒查看最值刷点与 Box 匹配速刷配队">
+        <div class="mat-row" data-longpress-mat="${esc(m.guideKey || '_default')}" data-mat-item-id="${esc(m.itemId)}" title="长按 0.5 秒查看最值刷点与克属速刷配队">
           <div class="mat-hold-fill"></div>
-          <div style="position:relative;z-index:1;">
+          <div style="position:relative;z-index:1;min-width:0;flex:1;">
             <span style="color:var(--text-muted);margin-right:4px;">${idx + 1}.</span>
             ${entitySpan(m.entityKey, m.name)}
           </div>
-          <div style="position:relative;z-index:1;display:flex;align-items:center;gap:8px;">
-            <span style="color:var(--text-muted);font-size:11px;">${have} / ${m.need}</span>
-            <span class="mat-gap ${gap === 0 ? 'ok' : ''}">${gap === 0 ? '[已齐 ✓]' : `[缺 ${gap}]`}</span>
+          <div style="position:relative;z-index:1;display:flex;align-items:center;gap:6px;white-space:nowrap;">
+            <span style="color:var(--text-muted);font-size:11px;">${have == null ? '--' : have} / ${m.need}</span>
+            <span class="mat-gap ${gap === 0 ? 'ok' : ''}">${gap == null ? '[待同步]' : gap === 0 ? '[已齐 ✓]' : `[缺 ${gap}]`}</span>
           </div>
         </div>
       `;
     }).join('');
 
+    const prereqsHtml = (phase.prereqs && phase.prereqs.length > 0)
+      ? `<div class="box" style="font-size:10.5px;color:#cbd7e6;border-left:2px solid var(--border-gold-dim);">
+           <div style="color:var(--text-gold);font-weight:700;margin-bottom:2px;">非背包前置条件 / 补充说明（不虚构库存）：</div>
+           ${phase.prereqs.map(pr => `<div>• ${esc(pr)}</div>`).join('')}
+         </div>`
+      : '';
+
     return `
-      <div class="ribbon">目标判定：${esc(basisLabel)}</div>
+      <div class="box accent-gold" style="padding:7px 9px;font-size:10.5px;">
+        <div style="color:var(--text-gold);">${autoHint}</div>
+        <div class="el-chip-row" style="margin-top:6px;gap:4px;">${stageTabsHtml}</div>
+      </div>
+
+      <div class="ribbon">${esc(curStageMeta?.title || '缺口阶梯')}</div>
       <div class="box accent-cyan">
         <div style="display:flex;gap:10px;align-items:center;">
           <img src="${assetUrl(goal.icon)}" style="width:52px;height:52px;border:1px solid var(--border-gold);object-fit:cover;" alt="" />
-          <div style="flex:1;">
-            <div style="font-size:13px;">${entitySpan(goal.entityKey, goal.title)}</div>
-            <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:6px;">${switchBtns}</div>
+          <div style="flex:1;min-width:0;">
+            <div style="font-size:12.5px;">${entitySpan(goal.entityKey, goal.title)}</div>
+            <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:5px;">${switchBtns}</div>
           </div>
         </div>
+        ${phaseBtns}
         ${provenanceHtml(goal.source)}
       </div>
 
-      <div class="ribbon">当前缺口材料清单（平常极简 · 长按查最值刷点）</div>
+      <div class="ribbon">${esc(phase.label)} · 官方精确素材缺口（与仓库实时同源 · 长按查刷点）</div>
       <div class="box" style="padding:2px 0;">${matRows}</div>
+      ${prereqsHtml}
 
       <div class="box dashed-gold" style="font-size:11px;color:var(--text-gold);">
-        • 不知道哪个材料怎么刷？<strong>【鼠标左键长按该行 0.5 秒】</strong>即弹最值刷点与按仓库 Box 匹配的速刷配队（全部带溯源链接 ↗）！
+        • 不知道怎么刷？<strong>【鼠标左键长按任意材料 0.5 秒】</strong>即弹最值刷点、克属 2025–2026 配队与一键跳「副本配队」按钮！
       </div>
     `;
   }
@@ -1129,7 +1260,7 @@
         </div>
         <div style="display:flex;gap:6px;margin-top:8px;">
           <button id="settingsMiniBtn" class="btn" style="flex:1;">切换为 2 行迷你窗口</button>
-          <button id="previewGachaBtn" class="btn btn-gold" style="flex:1;">预览卡池评估弹窗</button>
+          <button id="previewGachaBtn" class="btn btn-gold" style="flex:1;">查看当期实盘卡池评估</button>
         </div>
       </div>
     `;
@@ -1278,43 +1409,93 @@
   }
 
   function openGachaEvalDrawer() {
-    const owned = new Set(Object.keys(state.inventory?.chars || {}));
+    const gl = state.gachaLive || {};
+    const ownedChars = new Set(Object.keys(state.inventory?.chars || {}));
+    const ownedWeaps = new Set(Object.values(state.inventory?.weapons || {}).map(w => String(w.id)));
+    const ownedSumms = new Set(Object.values(state.inventory?.summons || {}).map(s => String(s.id)));
     const selectedEls = settings.selectedElements || [];
-    const cardsHtml = CAT.gachaPoolCatalog.map(item => {
-      const has = owned.has(item.id);
-      const bonus = selectedEls.includes(item.element) ? 8 : 0;
-      const fit = has ? 10 : Math.min(99, item.roleWeight + bonus);
-      const verdict = has ? '已持有 · 跳过' : fit >= 88 ? `强推 · 契合度 ${fit}%` : `建议观望 · 契合度 ${fit}%`;
-      const accent = has ? 'purple' : fit >= 88 ? 'green' : 'gold';
-      const ent = CAT.entities[item.entityKey];
+    const upItems = Array.isArray(gl.upItems) ? gl.upItems : [];
+
+    if (!gl.captured || upItems.length === 0) {
+      openDrawer('[实盘卡池] 当期 UP 角色 / 武器 / 召唤石评估', `
+        <div class="box accent-gold">
+          <div style="font-weight:700;color:var(--text-gold);">
+            ${gl.captured ? `已识别卡池：${esc(gl.bannerName || gl.rateLabel)}，等待读取概率表` : '尚未读取到当期卡池（绝不展示写死的假 UP）'}
+          </div>
+          <div style="font-size:11px;color:var(--text-muted);margin-top:5px;">
+            点下方按钮进入游戏 <strong>/#gacha</strong> 页面（或点一下游戏内「出现概率」），插件会自动被动采集当期全部 UP 角色、武器与召唤石，并对照你真实仓库与 GameWith 评分给出抽取建议！
+          </div>
+          <div style="margin-top:8px;">
+            <button class="btn btn-gold btn-block" data-nav-route="gacha">直达游戏抽卡页 /#gacha ↗</button>
+          </div>
+        </div>
+      `);
+      return;
+    }
+
+    const cardsHtml = upItems.map(it => {
+      const kind = it.kind || 'weapon';
+      const zhName = resolveZhName(kind, it.id, it.name);
+      const gwStr = kind === 'char' ? (IDX.charDict?.[it.id]?.gw || '') : '';
+      const gwNum = parseFloat(gwStr || '0');
+      const has = kind === 'char'
+        ? (ownedChars.has(String(it.id)) || (it.weaponId && ownedWeaps.has(String(it.weaponId))))
+        : kind === 'summon'
+          ? ownedSumms.has(String(it.id))
+          : ownedWeaps.has(String(it.id));
+      const matchEl = it.el && selectedEls.includes(it.el);
+      let verdict = '';
+      let accent = 'gold';
+      if (has) {
+        verdict = '已持有 · 可跳过';
+        accent = 'purple';
+      } else if (gl.isGala && (gwNum >= 9.6 || matchEl)) {
+        verdict = `6% 百六强推${matchEl ? '·契合主攻属' : ''}`;
+        accent = 'green';
+      } else if (!gl.isGala) {
+        verdict = `3% 复刻/UP 池 · 建议等百六${gwNum >= 9.7 ? '（虽强但3%慎井）' : ''}`;
+        accent = 'gold';
+      } else {
+        verdict = '6% 未持有 · 按需评估';
+        accent = 'cyan';
+      }
+      const icon = kind === 'char'
+        ? gbfCdnIcon('char', it.id)
+        : kind === 'summon'
+          ? gbfCdnIcon('summon', it.id)
+          : gbfCdnIcon('weapon_m', it.id);
+      const kindLbl = kind === 'char' ? '角色' : kind === 'summon' ? '召唤石' : '武器';
+
       return `
         <div class="box accent-${accent}" style="display:flex;gap:10px;align-items:flex-start;">
-          ${ent ? `<img src="${assetUrl(ent.icon)}" style="width:52px;height:52px;border:1px solid var(--border-gold);object-fit:cover;" alt="" />` : ''}
-          <div style="flex:1;">
-            <div style="font-weight:700;color:${fit >= 88 && !has ? '#7af0b3' : 'var(--text-gold)'};">[${verdict}] ${entitySpan(item.entityKey, item.name)}</div>
-            <div style="font-size:11px;color:var(--text-muted);margin-top:3px;">评分：GW ${item.gwScore.toFixed(1)} ｜ 仓库状态：${has ? '已持有 ✓' : '未持有'}</div>
-            <div style="font-size:11px;margin-top:4px;">${esc(item.reason)}</div>
-            ${provenanceHtml(item.source)}
+          <img src="${icon}" onerror="this.src='${assetUrl('assets/icon-48.png')}'" style="width:${kind === 'char' ? '48px' : '64px'};height:48px;border:1px solid var(--border-gold);object-fit:contain;background:#070b12;" alt="" />
+          <div style="flex:1;min-width:0;">
+            <div style="font-weight:700;color:${accent === 'green' ? '#7af0b3' : 'var(--text-gold)'};">[${esc(verdict)}] [${kindLbl}] ${esc(zhName)}</div>
+            <div style="font-size:10.5px;color:var(--text-muted);margin-top:3px;">
+              ${it.weaponName ? `解放武：${esc(it.weaponName)} ｜ ` : ''}概率 ${esc(it.rate || 'UP')}${gwStr ? ` ｜ GW ${esc(gwStr)}` : ''} ｜ 仓库：${has ? '已持有 ✓' : '未持有'}
+            </div>
           </div>
         </div>
       `;
     }).join('');
 
-    openDrawer('[情境触发] 卡池评估 · 仅进 /#gacha 自动弹出', `
-      <div class="box" style="display:flex;justify-content:space-between;align-items:center;">
-        <span style="color:#7af0b3;font-weight:700;">● ${esc(state.gachaContext?.rate || '6% FLASH / 复刻池')}</span>
+    openDrawer(`[实盘卡池] ${gl.bannerName || '当期卡池'}（实测 UP ${upItems.length} 项）`, `
+      <div class="box accent-${gl.isGala ? 'green' : 'gold'}" style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+        <span style="color:${gl.isGala ? '#7af0b3' : 'var(--text-gold)'};font-weight:700;">● ${esc(gl.rateLabel || '已读取真实卡池')}</span>
+        ${gl.endText ? `<span style="font-size:10px;color:var(--text-muted);">截止 ${esc(gl.endText)}</span>` : ''}
       </div>
       ${cardsHtml}
       <div class="box dashed-gold">
-        <button id="copyBoxPromptBtn" class="btn btn-gold btn-block">一键复制「当前卡池 + 真实仓库 Box」结构化 Prompt</button>
+        <button id="copyBoxPromptBtn" class="btn btn-gold btn-block">一键复制「当期真实 UP + 仓库 Box」咨询 Prompt</button>
       </div>
     `);
 
     const copyBtn = $('#copyBoxPromptBtn');
     if (copyBtn) {
       copyBtn.addEventListener('click', async () => {
+        const upText = upItems.slice(0, 12).map(it => `${resolveZhName(it.kind, it.id, it.name)}(${it.rate || 'UP'})`).join('、');
         const ownedList = Object.values(state.inventory?.chars || {}).map(c => resolveZhName('char', c.id, c.name)).slice(0, 60).join('、');
-        const prompt = `【GBF 2026 抽卡/下井决策咨询】\n- 当前卡池：${state.gachaContext?.rate || '6% FLASH'}\n- 主攻属性：${(settings.selectedElements || []).join('+') || '未锁单属'}\n- 已持有角色：${ownedList || '暂未录入'}\n请直接给出「是否下井 / 井谁 / 理由」三点结论。`;
+        const prompt = `【GBF 2026 实盘抽卡决策咨询】\n- 当期卡池：${gl.bannerName}（${gl.rateLabel}）\n- 实测 UP 列表：${upText}\n- 我的主攻属性：${(settings.selectedElements || []).join('+') || '未锁单属'}\n- 已持有角色：${ownedList || '暂未录入'}\n请直接给出「是否下井 / 井谁 / 理由」三点结论。`;
         await navigator.clipboard.writeText(prompt);
         copyBtn.textContent = '✓ 已复制！可直接粘贴到 Gemini / DeepSeek';
       });
@@ -1567,26 +1748,85 @@
         if (res.ok) { settings = res.settings; render(); }
       });
     });
+    root.querySelectorAll('[data-task-del]').forEach(el => {
+      el.addEventListener('click', async () => {
+        const res = await sendMsg({ type: 'DELETE_TASK', taskId: el.dataset.taskDel });
+        if (res.ok && res.state) { state = res.state; render(); }
+      });
+    });
+    const toggleAddTask = root.querySelector('#toggleAddTaskBtn');
+    if (toggleAddTask) {
+      toggleAddTask.addEventListener('click', () => { showAddTaskForm = !showAddTaskForm; render(); });
+    }
+    const saveNewTaskBtn = root.querySelector('#saveNewTaskBtn');
+    if (saveNewTaskBtn) {
+      saveNewTaskBtn.addEventListener('click', async () => {
+        const label = ($('#newTaskLabel')?.value || '').trim();
+        const period = ($('#newTaskPeriod')?.value || 'daily');
+        const route = ($('#newTaskRoute')?.value || '').trim();
+        if (!label) return;
+        const res = await sendMsg({ type: 'ADD_TASK', label, period, route });
+        if (res.ok && res.state) {
+          state = res.state;
+          showAddTaskForm = false;
+          render();
+        }
+      });
+    }
+
     root.querySelectorAll('[data-track-el]').forEach(el => {
       el.addEventListener('click', async () => {
-        const map = {
-          fire: 'alanaan_flb',
-          water: 'haaselia_flb',
-          earth: 'caim_flb',
-          wind: 'katzelia_flb',
-          light: 'fif_light',
-          dark: 'seox_150'
-        };
-        const res = await sendMsg({ type: 'UPDATE_SETTINGS', patch: { activeGoalId: map[el.dataset.trackEl] || 'haaselia_flb' } });
+        const elCfg = CAT.elements.find(x => x.key === el.dataset.trackEl);
+        const targetGoalId = elCfg?.defaultGoalId || 'evoker_water';
+        const targetGoal = CAT.goals?.[targetGoalId];
+        const res = await sendMsg({
+          type: 'UPDATE_SETTINGS',
+          patch: {
+            activeStageId: targetGoal?.stage || 'stage3',
+            activeGoalId: targetGoalId,
+            activePhaseId: targetGoal?.phases?.[0]?.id || ''
+          }
+        });
         if (res.ok) settings = res.settings;
         activeTab = 'materials';
         render();
       });
     });
 
+    root.querySelectorAll('[data-stage-id]').forEach(el => {
+      el.addEventListener('click', async () => {
+        const sid = el.dataset.stageId;
+        const firstGoal = Object.values(CAT.goals || {}).find(g => g.stage === sid);
+        const res = await sendMsg({
+          type: 'UPDATE_SETTINGS',
+          patch: {
+            activeStageId: sid,
+            activeGoalId: firstGoal?.id || settings.activeGoalId,
+            activePhaseId: firstGoal?.phases?.[0]?.id || ''
+          }
+        });
+        if (res.ok) { settings = res.settings; render(); }
+      });
+    });
+
     root.querySelectorAll('[data-goal-id]').forEach(el => {
       el.addEventListener('click', async () => {
-        const res = await sendMsg({ type: 'UPDATE_SETTINGS', patch: { activeGoalId: el.dataset.goalId } });
+        const g = CAT.goals?.[el.dataset.goalId];
+        const res = await sendMsg({
+          type: 'UPDATE_SETTINGS',
+          patch: {
+            activeStageId: g?.stage || settings.activeStageId,
+            activeGoalId: el.dataset.goalId,
+            activePhaseId: g?.phases?.[0]?.id || ''
+          }
+        });
+        if (res.ok) { settings = res.settings; render(); }
+      });
+    });
+
+    root.querySelectorAll('[data-phase-id]').forEach(el => {
+      el.addEventListener('click', async () => {
+        const res = await sendMsg({ type: 'UPDATE_SETTINGS', patch: { activePhaseId: el.dataset.phaseId } });
         if (res.ok) { settings = res.settings; render(); }
       });
     });

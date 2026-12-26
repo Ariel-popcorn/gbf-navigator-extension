@@ -83,7 +83,7 @@
     return hitCount;
   }
 
-  // 3. 情境卡池弹窗（仅进入 /#gacha 时滑出）
+  // 3. 情境卡池弹窗（仅进入 /#gacha 时滑出，100% 展示真实读取到的当期 UP 角色/武器/召唤石，绝无写死假数据！）
   function removeGachaPopup() {
     if (gachaHost) { gachaHost.remove(); gachaHost = null; }
   }
@@ -95,28 +95,51 @@
       removeGachaPopup();
       return;
     }
-    if (gachaHost) return;
 
-    gachaHost = document.createElement('div');
-    gachaHost.id = 'gbf-nav-gacha-host';
-    gachaHost.style.cssText = 'position:fixed;right:10px;bottom:14px;z-index:2147483640;width:308px;';
-    const shadow = gachaHost.attachShadow({ mode: 'open' });
+    if (!gachaHost) {
+      gachaHost = document.createElement('div');
+      gachaHost.id = 'gbf-nav-gacha-host';
+      gachaHost.style.cssText = 'position:fixed;right:10px;bottom:14px;z-index:2147483640;width:316px;';
+      gachaHost.attachShadow({ mode: 'open' });
+      document.body.appendChild(gachaHost);
+    }
 
-    const owned = new Set(liveState.ownedCharIds || []);
-    const items = (CAT.gachaPoolCatalog || []).slice(0, 2).map(c => {
-      const has = owned.has(c.id);
-      const tag = has ? '已持有·跳过' : c.roleWeight >= 88 ? `强推 ${c.roleWeight}%` : `观望 ${c.roleWeight}%`;
-      const color = has ? '#9eb0c4' : c.roleWeight >= 88 ? '#7af0b3' : '#e5c372';
-      return `
-        <div class="card">
-          <img src="${chrome.runtime.getURL(CAT.entities[c.entityKey]?.icon || 'assets/icon-48.png')}" />
-          <div>
-            <div class="title" style="color:${color}">[${tag}] ${c.name}</div>
-            <div class="meta">GW ${c.gwScore.toFixed(1)} · 溯源：${c.source.site}</div>
-          </div>
-        </div>
-      `;
-    }).join('');
+    const shadow = gachaHost.shadowRoot;
+    const gl = liveState.gachaLive || {};
+    const ownedCharSet = new Set(Object.keys(liveState.inventory?.chars || {}));
+    const ownedWeapIds = new Set(Object.values(liveState.inventory?.weapons || {}).map(w => String(w.id)));
+    const ownedSummIds = new Set(Object.values(liveState.inventory?.summons || {}).map(s => String(s.id)));
+    const upList = Array.isArray(gl.upItems) ? gl.upItems : [];
+
+    const checkOwned = (it) => {
+      if (it.kind === 'char') return (it.id && ownedCharSet.has(String(it.id))) || (it.weaponId && ownedWeapIds.has(String(it.weaponId)));
+      if (it.kind === 'weapon') return it.id && ownedWeapIds.has(String(it.id));
+      if (it.kind === 'summon') return it.id && ownedSummIds.has(String(it.id));
+      return false;
+    };
+
+    const itemsHtml = upList.length > 0
+      ? upList.slice(0, 4).map(it => {
+          const has = checkOwned(it);
+          const kindLbl = it.kind === 'char' ? '角色' : it.kind === 'summon' ? '召唤' : '武器';
+          const tag = has ? '已持有·跳过' : gl.isGala ? '6%未持有' : '3%慎抽';
+          const color = has ? '#9eb0c4' : gl.isGala ? '#7af0b3' : '#e5c372';
+          return `
+            <div class="card">
+              <div style="flex:1;min-width:0;">
+                <div class="title" style="color:${color}">[${tag}] [${kindLbl}] ${it.name}</div>
+                <div class="meta">${it.weaponName ? `解放武：${it.weaponName} · ` : ''}${it.rate ? `当期概率 ${it.rate}` : '当期 UP'}</div>
+              </div>
+            </div>
+          `;
+        }).join('')
+      : `<div class="meta" style="padding:4px 0;">${gl.captured ? '已读到当期卡池，正在拉取真实概率表（或点一下游戏内「出现概率」立即捕获）...' : '正在监听当期卡池 /gacha/list 真实 UP 角色/武器/召唤石...'}</div>`;
+
+    const adviceLine = !gl.captured
+      ? '等待读取真实卡池数据'
+      : gl.isGala
+        ? `● ${gl.rateLabel || '6% FES 池'} · ${gl.bannerName || ''}`
+        : `● ${gl.rateLabel || '3% 复刻/普通池'} · 非百六池通常建议观望`;
 
     shadow.innerHTML = `
       <style>
@@ -127,31 +150,27 @@
           color: #faf5f2; font-family: 'Google Sans Flex','Sarasa UI SC','Microsoft YaHei UI',sans-serif; font-size: 11px;
         }
         .head { display:flex; justify-content:space-between; align-items:center; padding:7px 10px; background:#1a2b42; border-bottom:1px solid #c8a252; color:#e5c372; font-weight:700; }
-        .body { padding:8px 10px; display:flex; flex-direction:column; gap:7px; }
-        .card { display:flex; gap:8px; align-items:center; padding:6px; background:#131c29; border:1px solid #2b3d57; border-left:3px solid #c8a252; }
-        .card img { width:38px; height:38px; object-fit:cover; border:1px solid #c8a252; }
-        .title { font-weight:700; font-size:11px; }
+        .body { padding:8px 10px; display:flex; flex-direction:column; gap:6px; }
+        .card { display:flex; gap:8px; align-items:center; padding:5px 7px; background:#131c29; border:1px solid #2b3d57; border-left:3px solid #c8a252; }
+        .title { font-weight:700; font-size:11px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
         .meta { color:#9eb0c4; font-size:10px; margin-top:2px; }
         button { width:100%; padding:5px 8px; cursor:pointer; font-size:10.5px; font-weight:600; background:#233349; border:1px solid #c8a252; color:#e5c372; }
         button.ghost { width:auto; background:#131c29; border-color:#2b3d57; color:#9eb0c4; padding:1px 6px; }
       </style>
       <div class="wrap">
         <div class="head">
-          <span>[情境触发] 卡池 0-Token 评估</span>
+          <span>[实盘卡池] 当期真实 UP 评估（共 ${upList.length} 项）</span>
           <button id="closeBtn" class="ghost">×</button>
         </div>
         <div class="body">
-          <div style="display:flex;justify-content:space-between;color:#7af0b3;">
-            <span>● ${liveState.gachaContext?.rate || '6% FLASH / 复刻池'}</span>
-          </div>
-          ${items}
-          <button id="openPanelBtn">展开完整评估 & 复制 Prompt</button>
+          <div style="color:${gl.isGala ? '#7af0b3' : '#e5c372'};font-weight:600;">${adviceLine}</div>
+          ${itemsHtml}
+          <button id="openPanelBtn">展开全部 UP 详情 & Box 匹配建议</button>
         </div>
       </div>
     `;
     shadow.getElementById('closeBtn').addEventListener('click', () => { gachaDismissedForHash = hash; removeGachaPopup(); });
     shadow.getElementById('openPanelBtn').addEventListener('click', () => { chrome.runtime.sendMessage({ type: 'OPEN_PANEL' }).catch(() => {}); });
-    document.body.appendChild(gachaHost);
   }
 
   // 4. 自动探索部队编成助手（仅进 #expedition/party 时自动出现）

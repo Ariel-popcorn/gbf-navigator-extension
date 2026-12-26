@@ -1,7 +1,8 @@
-// GBF 领航员 · Background Service Worker (MV3 v2.0.0)
-// 1. 所有稀有资源与材料 ID 均 100% 核验自真实 GBF 服务端数据（修复旧版黑钢/JGJ/青纸/玉髓/理念/辉光/四象玉 ID 错位！）
-// 2. 启动自动从 inventory.materials 重算 rareStock & materialInventory，旧缓存瞬间自愈
-// 3. 支持登录静默自动同步 + 实时增量捕获，持久化保存，绝不用每次登录手动重新注入
+// GBF 领航员 · Background Service Worker (MV3 v2.1.0 — 单一数据源 SSOT + 零假数据版)
+// 1. 彻底删除假的 sandbox_aap / 写死默认卡池 UP / 冗余 ownedCharIds & materialInventory 副本
+// 2. 所有稀有资源严格由唯一的 inventory.materials 实时派生（空库保持 null 显示 "--"，绝不误报 0）
+// 3. 完整支持日(04:00) / 周(周一04:00) / 月(1日04:00) 自动重置，以及用户自定义增删待办任务
+// 4. 接收游戏真实 /gacha/list + /gacha/provision_ratio 当期 UP 角色/武器/召唤石数据
 
 const DEFAULT_SETTINGS = {
   panelVisible: false,
@@ -12,8 +13,9 @@ const DEFAULT_SETTINGS = {
   autoLoadBlhxfy: true,
   autoSyncOnLogin: true,
   selectedElements: [],
-  activeGoalId: 'haaselia_flb',
-  guideSiteUrl: 'https://ariel-popcorn.github.io/-gbf--guide-2026/'
+  activeStageId: 'stage3',
+  activeGoalId: 'evoker_water',
+  activePhaseId: 'nwf5'
 };
 
 // 100% 实测核验自游戏真实服务端 JSON 的稀有道具 ID 表：
@@ -28,38 +30,31 @@ const RARE_RULES = [
   { key: 'dama_crystal', ids: ['203'], rx: /^ダマスカス骸晶$|黑钢碎/ }
 ];
 
-// 100% 实测核验自游戏真实服务端 JSON 的养成材料 ID 表：
-const MATERIAL_ID_MAP = {
-  '25014': 'moon_idean',         // 月のイデア
-  '25015': 'sun_idean',          // 太陽のイデア
-  '25008': 'hanged_idean',       // 刑死者のイデア
-  '25016': 'judgement_idean',    // 審判のイデア
-  '25012': 'tower_idean',        // 塔のイデア
-  '25009': 'death_idean',        // 死神のイデア
-  '25070': 'flame_luster',       // イグニス・ブライト
-  '25071': 'aquamarine_luster',  // アクア・ブライト
-  '25072': 'earth_luster',       // テラ・ブライト
-  '25073': 'wind_luster',        // ウェントス・ブライト
-  '25074': 'veritas_page',       // ニューワールド・クォーツ（新世界四象玉）
-  '5011': 'fire_quartz',         // 火晶のエレメント
-  '5021': 'water_quartz',        // 水晶のエレメント
-  '5031': 'earth_quartz',        // 土晶のエレメント
-  '5041': 'wind_quartz',         // 風晶のエレメント
-  '5051': 'light_quartz',        // 光晶のエレメント
-  '5061': 'dark_quartz',         // 闇晶のエレメント
-  '557': 'wilnas_scale',         // ウィルナスの竜珠
-  '558': 'wamdus_scale',         // ワムデュスの竜珠
-  '559': 'galleon_scale',        // ガレヲンの竜珠
-  '560': 'ewiyar_scale',         // イーウィヤの竜珠
-  '561': 'luwoh_scale',          // ル・オーの竜珠
-  '562': 'fediel_scale',         // フェディエルの竜珠
-  '20004': 'gold_brick',         // ヒヒイロカネ
-  '25036': 'evolite',            // セフィラ玉髄
-  '6511': 'lapis_merit'          // 碧麗の証
+const DEFAULT_TASKS = {
+  coop_daily: { done: false, period: 'daily', mode: 'auto_or_manual', label: '每日 · 共斗每日任务', reward: '+50 石', route: 'coopraid', builtin: true },
+  event_daily: { done: false, period: 'daily', mode: 'manual', label: '每日 · 当期活动 5 次救援', reward: '+50 石', route: 'quest/assist', builtin: true },
+  skyscope_weekly: { done: false, period: 'weekly', mode: 'manual', label: '每周 · Skyscope 周常 15 项', reward: '+100 石', route: 'mission', builtin: true },
+  sandbox_monthly: { done: false, period: 'monthly', mode: 'manual', label: '每月 · 沙盒月替 + 月常任务', reward: '素材+石', route: 'replicard', builtin: true }
+};
+
+const DEFAULT_GACHA_LIVE = {
+  captured: false,
+  inGachaPage: false,
+  capturedAt: 0,
+  bannerId: '',
+  bannerName: '',
+  rateLabel: '',
+  ssrRate: 0,
+  isGala: false,
+  isRevival: false,
+  endText: '',
+  upItems: []
 };
 
 const DEFAULT_LIVE_STATE = {
   lastResetDateJst: '',
+  lastResetWeekJst: '',
+  lastResetMonthJst: '',
   lastObservedAt: null,
   hasLiveGameData: false,
   playerRank: 0,
@@ -83,20 +78,13 @@ const DEFAULT_LIVE_STATE = {
     dama_crystal: null
   },
   syncProgress: { running: false, step: '', pct: 0 },
-  sandboxAap: 0,
-  sandboxAapMax: 100,
-  tasks: {
-    coop_daily: { done: false, period: 'daily', kind: 'todo', label: '每日 · 共斗每日任务', reward: '+50 石', route: 'coopraid' },
-    event_daily: { done: false, period: 'daily', kind: 'todo', label: '每日 · 当期活动 5 次救援', reward: '+50 石', route: 'quest/assist' },
-    skyscope_weekly: { done: false, period: 'weekly', kind: 'todo', label: '每周 · Skyscope 周常 15 项', reward: '+100 石', route: 'mission' },
-    sandbox_monthly: { done: false, period: 'monthly', kind: 'todo', label: '每月 · 沙盒月替 + 月常任务', reward: '素材+石', route: 'replicard' },
-    sandbox_aap: { done: false, period: 'daily', kind: 'todo', label: '沙盒防溢出 · AAP / 探险队', reward: '去查看', route: 'arcarum2' }
-  },
+  tasks: structuredClone(DEFAULT_TASKS),
   dailyRaids: [
     { id: 'raid_pbhl', name: '大巴 / 超巴猎金自发', done: 0, target: 1, route: 'quest/assist' },
     { id: 'raid_sixdragons', name: '六龙自发', done: 0, target: 6, route: 'quest/multi/0' },
     { id: 'raid_pro', name: 'Pro 扫荡（星本 / 方阵）', done: 0, target: 1, route: 'quest/extra' }
   ],
+  // 唯一权威实时仓库（SSOT：全页面所有角色/武器/召唤/材料/缺口/稀有资源均直接源自此处）
   inventory: {
     chars: {},
     weapons: {},
@@ -109,14 +97,7 @@ const DEFAULT_LIVE_STATE = {
     lastMaterialSyncAt: null,
     lastFullAutoSyncAt: null
   },
-  ownedCharIds: [],
-  materialInventory: {},
-  gachaContext: {
-    inGachaPage: false,
-    rate: '6% FLASH / 复刻池',
-    isGala: true,
-    upCharIds: ['3040425000', '3040518000']
-  }
+  gachaLive: structuredClone(DEFAULT_GACHA_LIVE)
 };
 
 const GAME_TAB_URLS = [
@@ -128,9 +109,17 @@ const GAME_TAB_URLS = [
 
 let panelWindowId = null;
 
-function getJstDayKey(now = new Date()) {
-  const shifted = new Date(now.getTime() + 4 * 3600 * 1000);
-  return shifted.toISOString().slice(0, 10);
+// GBF 每日 05:00 JST (= 04:00 BJT = 20:00 UTC 前一日) 刷新周期计算
+function getGbfCycleKeys(now = new Date()) {
+  const shifted = new Date(now.getTime() + 4 * 3600 * 1000); // UTC+4 => 20:00 UTC 对齐到 00:00
+  const dayKey = shifted.toISOString().slice(0, 10);
+  const monthKey = dayKey.slice(0, 7);
+  // 计算周一为一周起点的周键（YYYY-MM-DD of Monday）
+  const dow = shifted.getUTCDay(); // 0=Sun..6=Sat
+  const diffToMon = (dow + 6) % 7;
+  const mon = new Date(shifted.getTime() - diffToMon * 86400000);
+  const weekKey = mon.toISOString().slice(0, 10);
+  return { dayKey, weekKey, monthKey };
 }
 
 function classifyZhEvent(title) {
@@ -227,23 +216,21 @@ function sanitizeLiveEvents(list) {
   }).slice(0, 6);
 }
 
-// 从真实 inventory.materials 严格重算 rareStock 与 materialInventory（自动修正旧版 ID 错位！）
-function recomputeMaterialDerivations(state) {
+// 单一数据源派生：仅由 inventory.materials 计算 rareStock（空库保持 null 显示 "--"，绝不伪造 0）
+function recomputeRareStock(state) {
   const mats = Object.values(state.inventory?.materials || {});
-  if (mats.length === 0) return;
-
+  if (mats.length === 0) {
+    state.rareStock = { ...DEFAULT_LIVE_STATE.rareStock };
+    return;
+  }
   const nextRare = {
     synced: true,
     ffj: 0, jgj: 0, dama: 0, evolite: 0,
     lapis: 0, sand: 0, gold_moon: 0, dama_crystal: 0
   };
-  const nextMatInv = {};
-
   for (const m of mats) {
     const idStr = String(m.id);
     const num = Number(m.num || 0);
-    const mapped = MATERIAL_ID_MAP[idStr];
-    if (mapped) nextMatInv[mapped] = num;
     for (const rule of RARE_RULES) {
       if (rule.ids.includes(idStr) || (m.name && rule.rx.test(String(m.name).trim()))) {
         nextRare[rule.key] = num;
@@ -251,21 +238,60 @@ function recomputeMaterialDerivations(state) {
     }
   }
   state.rareStock = nextRare;
-  state.materialInventory = nextMatInv;
 }
 
-async function ensureInitialized() {
-  const res = await chrome.storage.local.get(['gbfNavSettings', 'gbfNavState']);
-  const settings = { ...DEFAULT_SETTINGS, ...(res.gbfNavSettings || {}) };
-  let state = { ...DEFAULT_LIVE_STATE, ...(res.gbfNavState || {}) };
+function migrateAndSanitizeState(rawSettings, rawState, now = new Date()) {
+  const settings = { ...DEFAULT_SETTINGS, ...(rawSettings || {}) };
+  // 迁移旧 goalId 到新 5 阶段 goalId
+  const oldGoalMap = {
+    haaselia_flb: 'evoker_water',
+    alanaan_flb: 'evoker_fire',
+    caim_flb: 'evoker_earth',
+    katzelia_flb: 'evoker_wind',
+    fif_light: 'eternal_fif',
+    seox_150: 'eternal_seox'
+  };
+  if (oldGoalMap[settings.activeGoalId]) settings.activeGoalId = oldGoalMap[settings.activeGoalId];
+  delete settings.guideSiteUrl;
+  delete settings.imageBadgeMode;
+  delete settings.badgePlacement;
+
+  let state = { ...DEFAULT_LIVE_STATE, ...(rawState || {}) };
+  // 清理全部已废弃/假数据/冗余副本字段
   delete state.sparkDraws;
   delete state.lastBadgeAppliedCount;
+  delete state.sandboxAap;
+  delete state.sandboxAapMax;
+  delete state.ownedCharIds;
+  delete state.materialInventory;
+  delete state.gachaContext;
 
+  // 合并任务：强制删除已废弃的假任务 sandbox_aap，保留用户自定义任务
   const mergedTasks = {};
-  for (const [k, def] of Object.entries(DEFAULT_LIVE_STATE.tasks)) {
-    mergedTasks[k] = { ...def, ...(state.tasks?.[k] || {}), period: def.period, kind: def.kind, route: def.route };
+  for (const [k, def] of Object.entries(DEFAULT_TASKS)) {
+    const prev = state.tasks?.[k];
+    mergedTasks[k] = {
+      ...def,
+      done: Boolean(prev?.done),
+      autoSynced: Boolean(prev?.autoSynced)
+    };
+  }
+  for (const [k, t] of Object.entries(state.tasks || {})) {
+    if (k === 'sandbox_aap' || mergedTasks[k]) continue;
+    if (t && t.custom && t.label) {
+      mergedTasks[k] = {
+        done: Boolean(t.done),
+        period: ['daily', 'weekly', 'monthly'].includes(t.period) ? t.period : 'daily',
+        mode: 'manual',
+        label: String(t.label).slice(0, 40),
+        reward: String(t.reward || '自定义').slice(0, 14),
+        route: String(t.route || '').replace(/^#\/?/, ''),
+        custom: true
+      };
+    }
   }
   state.tasks = mergedTasks;
+
   if (!Array.isArray(state.dailyRaids)) state.dailyRaids = structuredClone(DEFAULT_LIVE_STATE.dailyRaids);
 
   state.wikiEvents = sanitizeWikiEvents(state.wikiEvents);
@@ -275,7 +301,6 @@ async function ensureInitialized() {
     state.wikiEventsMeta = { syncedAt: '', source: '', autoError: '' };
   }
 
-  state.rareStock = { ...DEFAULT_LIVE_STATE.rareStock, ...(state.rareStock || {}) };
   state.inventory = {
     ...DEFAULT_LIVE_STATE.inventory,
     ...(state.inventory || {}),
@@ -285,20 +310,45 @@ async function ensureInitialized() {
     materials: { ...(state.inventory?.materials || {}) }
   };
 
-  // 每次启动自动从真实 materials 重算 rareStock & materialInventory，彻底消除任何旧缓存错位！
-  recomputeMaterialDerivations(state);
+  state.gachaLive = {
+    ...DEFAULT_GACHA_LIVE,
+    ...(state.gachaLive || {}),
+    upItems: Array.isArray(state.gachaLive?.upItems) ? state.gachaLive.upItems : []
+  };
 
-  const todayKey = getJstDayKey();
-  if (state.lastResetDateJst && state.lastResetDateJst !== todayKey) {
-    for (const [k, t] of Object.entries(state.tasks)) {
-      if (t.period === 'daily') state.tasks[k].done = false;
+  // SSOT 严格重算稀有资源
+  recomputeRareStock(state);
+
+  // 日 / 周 / 月自动周期重置（对齐 GBF 05:00 JST / 04:00 BJT）
+  const { dayKey, weekKey, monthKey } = getGbfCycleKeys(now);
+  if (state.lastResetDateJst && state.lastResetDateJst !== dayKey) {
+    for (const t of Object.values(state.tasks)) {
+      if (t.period === 'daily') { t.done = false; t.autoSynced = false; }
     }
     for (const r of state.dailyRaids) r.done = 0;
-    state.lastResetDateJst = todayKey;
-  } else if (!state.lastResetDateJst) {
-    state.lastResetDateJst = todayKey;
   }
+  state.lastResetDateJst = dayKey;
 
+  if (state.lastResetWeekJst && state.lastResetWeekJst !== weekKey) {
+    for (const t of Object.values(state.tasks)) {
+      if (t.period === 'weekly') { t.done = false; t.autoSynced = false; }
+    }
+  }
+  state.lastResetWeekJst = weekKey;
+
+  if (state.lastResetMonthJst && state.lastResetMonthJst !== monthKey) {
+    for (const t of Object.values(state.tasks)) {
+      if (t.period === 'monthly') { t.done = false; t.autoSynced = false; }
+    }
+  }
+  state.lastResetMonthJst = monthKey;
+
+  return { settings, state };
+}
+
+async function ensureInitialized() {
+  const res = await chrome.storage.local.get(['gbfNavSettings', 'gbfNavState']);
+  const { settings, state } = migrateAndSanitizeState(res.gbfNavSettings, res.gbfNavState);
   await chrome.storage.local.set({ gbfNavSettings: settings, gbfNavState: state });
   return { settings, state };
 }
@@ -460,267 +510,294 @@ async function updateLiveState(patchFn) {
 
 function updateBadgeCount(state) {
   const pendingTodos = Object.values(state.tasks || {}).filter(t => !t.done).length;
-  const pendingRaids = (state.dailyRaids || []).filter(r => r.done < r.target).length;
+  const pendingRaids = (state.dailyRaids || []).filter(r => (r.done || 0) < (r.target || 1)).length;
   const total = pendingTodos + pendingRaids;
   chrome.action.setBadgeText({ text: total > 0 ? String(total) : '' });
   chrome.action.setBadgeBackgroundColor({ color: total > 0 ? '#B93138' : '#268C5A' });
 }
 
-chrome.action.onClicked.addListener(() => { togglePanel(); });
-
-chrome.windows.onRemoved.addListener((winId) => {
-  if (winId === panelWindowId) {
-    panelWindowId = null;
-    updateSettings({ panelVisible: false });
+// 纯函数：合并被动采集负载到单一数据源 state（便于自动化回归测试）
+function applyPassiveObserve(s, p) {
+  if (typeof p.blhxfyDetected === 'boolean') s.blhxfyDetected = p.blhxfyDetected;
+  if (typeof p.blhxfyMode === 'string' && p.blhxfyMode) s.blhxfyMode = p.blhxfyMode;
+  if (typeof p.contentUrl === 'string' && p.contentUrl) s.contentInjectedUrl = p.contentUrl;
+  if (typeof p.textTranslatedCount === 'number' && p.textTranslatedCount > 0) s.lastTextTranslatedCount = p.textTranslatedCount;
+  if (p.syncProgress) {
+    if (p.syncProgress.doneWithDedupe) {
+      const cCnt = Object.keys(s.inventory.chars || {}).length;
+      const allW = Object.values(s.inventory.weapons || {});
+      const bagW = allW.filter(w => !w.loc || w.loc === '背包').length;
+      const stashW = allW.length - bagW;
+      const allS = Object.values(s.inventory.summons || {});
+      const bagS = allS.filter(sm => !sm.loc || sm.loc === '背包').length;
+      const stashS = allS.length - bagS;
+      const mCnt = Object.keys(s.inventory.materials || {}).length;
+      const note = p.syncProgress.missingNote ? `（${p.syncProgress.missingNote}）` : '';
+      s.inventory.lastFullAutoSyncAt = Date.now();
+      s.syncProgress = {
+        running: false,
+        pct: 100,
+        step: `✓ 实时库已同步：角色 ${cCnt}｜武器 ${bagW}包+${stashW}仓｜召唤 ${bagS}包+${stashS}仓｜素材 ${mCnt}${note}`
+      };
+    } else {
+      s.syncProgress = p.syncProgress;
+    }
   }
-});
+  if (typeof p.playerRank === 'number' && p.playerRank > 0) { s.playerRank = p.playerRank; s.hasLiveGameData = true; }
+  if (typeof p.crystals === 'number') { s.crystals = p.crystals; s.hasLiveGameData = true; }
+  if (typeof p.proRemainCount === 'number') {
+    s.hasLiveGameData = true;
+    const pro = (s.dailyRaids || []).find(r => r.id === 'raid_pro');
+    if (pro) pro.done = p.proRemainCount === 0 ? pro.target : 0;
+  }
+  if (Array.isArray(p.liveEvents) && p.liveEvents.length > 0) {
+    s.hasLiveGameData = true;
+    const byRoute = new Map((s.liveEvents || []).map(e => [e.route, e]));
+    for (const ev of p.liveEvents) {
+      const prev = byRoute.get(ev.route) || {};
+      byRoute.set(ev.route, {
+        ...prev,
+        ...ev,
+        startMs: ev.startMs || prev.startMs || 0,
+        endMs: ev.endMs || prev.endMs || 0
+      });
+    }
+    s.liveEvents = sanitizeLiveEvents(Array.from(byRoute.values()));
+  }
+  if (p.coopCompleted === true && s.tasks.coop_daily) {
+    s.tasks.coop_daily.done = true;
+    s.tasks.coop_daily.autoSynced = true;
+    s.hasLiveGameData = true;
+  }
+  if (p.gachaLive) {
+    s.hasLiveGameData = true;
+    s.gachaLive = {
+      ...DEFAULT_GACHA_LIVE,
+      ...(s.gachaLive || {}),
+      ...p.gachaLive,
+      upItems: Array.isArray(p.gachaLive.upItems) ? p.gachaLive.upItems : (s.gachaLive?.upItems || [])
+    };
+  }
+  if (Array.isArray(p.capturedChars) && p.capturedChars.length > 0) {
+    s.hasLiveGameData = true;
+    for (const c of p.capturedChars) {
+      const prev = s.inventory.chars[c.id] || {};
+      s.inventory.chars[c.id] = { ...prev, ...c, userNpcId: c.userNpcId || prev.userNpcId || '', live: true };
+    }
+    s.inventory.lastCharSyncAt = Date.now();
+  }
+  if (Array.isArray(p.expeditionParty)) {
+    s.hasLiveGameData = true;
+    s.inventory.expeditionParty = p.expeditionParty;
+  }
+  if (Array.isArray(p.capturedWeapons) && p.capturedWeapons.length > 0) {
+    s.hasLiveGameData = true;
+    for (const w of p.capturedWeapons) {
+      const key = w.uid || `${w.id}_${w.loc || '背包'}`;
+      const prev = s.inventory.weapons[key] || {};
+      s.inventory.weapons[key] = { ...prev, ...w, kind: w.kind || prev.kind || 0, live: true };
+    }
+    s.inventory.lastWeaponSyncAt = Date.now();
+  }
+  if (Array.isArray(p.capturedSummons) && p.capturedSummons.length > 0) {
+    s.hasLiveGameData = true;
+    for (const sm of p.capturedSummons) {
+      const key = sm.uid || `${sm.id}_${sm.loc || '背包'}`;
+      const prev = s.inventory.summons[key] || {};
+      s.inventory.summons[key] = { ...prev, ...sm, live: true };
+    }
+    s.inventory.lastSummonSyncAt = Date.now();
+  }
+  if (Array.isArray(p.capturedMaterials) && p.capturedMaterials.length > 0) {
+    s.hasLiveGameData = true;
+    for (const m of p.capturedMaterials) {
+      s.inventory.materials[String(m.id)] = { ...m, id: String(m.id), num: Number(m.num || 0), live: true };
+    }
+    recomputeRareStock(s);
+    s.inventory.lastMaterialSyncAt = Date.now();
+  }
+  return s;
+}
 
-chrome.runtime.onInstalled.addListener(async () => {
-  const { state } = await ensureInitialized();
-  updateBadgeCount(state);
-  chrome.alarms.create('gbf_daily_reset_check', { periodInMinutes: 15 });
-  chrome.alarms.create('gbf_wiki_auto_sync', { periodInMinutes: 180 });
-  autoSyncChineseWikiEvents();
-});
+if (typeof chrome !== 'undefined' && chrome.action) {
+  chrome.action.onClicked.addListener(() => { togglePanel(); });
 
-chrome.runtime.onStartup.addListener(async () => {
-  const { state } = await ensureInitialized();
-  updateBadgeCount(state);
-  autoSyncChineseWikiEvents();
-});
+  chrome.windows.onRemoved.addListener((winId) => {
+    if (winId === panelWindowId) {
+      panelWindowId = null;
+      updateSettings({ panelVisible: false });
+    }
+  });
 
-chrome.alarms.onAlarm.addListener(async (alarm) => {
-  if (alarm.name === 'gbf_daily_reset_check') {
+  chrome.runtime.onInstalled.addListener(async () => {
     const { state } = await ensureInitialized();
     updateBadgeCount(state);
-  }
-  if (alarm.name === 'gbf_wiki_auto_sync') {
+    chrome.alarms.create('gbf_daily_reset_check', { periodInMinutes: 15 });
+    chrome.alarms.create('gbf_wiki_auto_sync', { periodInMinutes: 180 });
     autoSyncChineseWikiEvents();
-  }
-});
+  });
 
-chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-  (async () => {
-    if (msg.type === 'GET_ALL') {
-      const data = await ensureInitialized();
-      updateBadgeCount(data.state);
-      sendResponse({ ok: true, ...data, panelOpen: panelWindowId !== null });
-      return;
+  chrome.runtime.onStartup.addListener(async () => {
+    const { state } = await ensureInitialized();
+    updateBadgeCount(state);
+    autoSyncChineseWikiEvents();
+  });
+
+  chrome.alarms.onAlarm.addListener(async (alarm) => {
+    if (alarm.name === 'gbf_daily_reset_check') {
+      const { state } = await ensureInitialized();
+      updateBadgeCount(state);
     }
-    if (msg.type === 'UPDATE_SETTINGS') {
-      const settings = await updateSettings(msg.patch || {});
-      sendResponse({ ok: true, settings });
-      return;
-    }
-    if (msg.type === 'SET_MINI_MODE') {
-      const settings = await setMiniMode(msg.mini, sender?.tab?.windowId, msg.chromeW, msg.chromeH);
-      sendResponse({ ok: true, settings });
-      return;
-    }
-    if (msg.type === 'TOGGLE_PANEL') {
-      const res = await togglePanel();
-      sendResponse({ ok: true, ...res });
-      return;
-    }
-    if (msg.type === 'OPEN_PANEL') {
-      await openOrFocusPanel();
-      sendResponse({ ok: true, panelVisible: true });
-      return;
-    }
-    if (msg.type === 'RUN_FULL_SYNC') {
-      const count = await broadcastToGameTabs({ type: 'RUN_FULL_SYNC' });
+    if (alarm.name === 'gbf_wiki_auto_sync') {
       autoSyncChineseWikiEvents();
-      sendResponse({ ok: count > 0, reason: count > 0 ? '' : '未检测到打开的 GBF 游戏页面' });
-      return;
     }
-    if (msg.type === 'FORCE_INJECT_GAME') {
-      const res = await ensureInjectedOnGameTabs();
-      await broadcastToGameTabs({ type: 'FORCE_RESCAN' });
-      sendResponse({ ok: res.injected > 0, ...res });
-      return;
-    }
-    if (msg.type === 'SAVE_WIKI_EVENTS') {
-      const state = await updateLiveState(s => {
-        s.wikiEvents = sanitizeWikiEvents(msg.events);
-        s.wikiEventsMeta = { syncedAt: msg.syncedAt || '', source: msg.source || '灰机中文 Wiki', autoError: '' };
-        return s;
-      });
-      sendResponse({ ok: true, state });
-      return;
-    }
-    if (msg.type === 'TOGGLE_TASK') {
-      const state = await updateLiveState(s => {
-        if (s.tasks[msg.taskId]) s.tasks[msg.taskId].done = !s.tasks[msg.taskId].done;
-        return s;
-      });
-      sendResponse({ ok: true, state });
-      return;
-    }
-    if (msg.type === 'UPDATE_DAILY_RAID') {
-      const state = await updateLiveState(s => {
-        const item = (s.dailyRaids || []).find(r => r.id === msg.raidId);
-        if (item) item.done = Math.max(0, Math.min(item.target, (item.done || 0) + Number(msg.delta || 0)));
-        return s;
-      });
-      sendResponse({ ok: true, state });
-      return;
-    }
-    if (msg.type === 'ADD_DAILY_RAID') {
-      const state = await updateLiveState(s => {
-        const name = String(msg.name || '').trim();
-        const target = Math.max(1, Math.min(99, Number(msg.target || 1)));
-        const route = String(msg.route || 'quest/assist').trim().replace(/^#\/?/, '') || 'quest/assist';
-        if (name) s.dailyRaids = [...(s.dailyRaids || []), { id: 'raid_' + Date.now(), name, done: 0, target, route }];
-        return s;
-      });
-      sendResponse({ ok: true, state });
-      return;
-    }
-    if (msg.type === 'DELETE_DAILY_RAID') {
-      const state = await updateLiveState(s => {
-        s.dailyRaids = (s.dailyRaids || []).filter(r => r.id !== msg.raidId);
-        return s;
-      });
-      sendResponse({ ok: true, state });
-      return;
-    }
-    if (msg.type === 'TOGGLE_MANUAL_CHAR') {
-      const state = await updateLiveState(s => {
-        const id = String(msg.charId || '');
-        if (!id) return s;
-        if (s.inventory.chars[id]) delete s.inventory.chars[id];
-        else s.inventory.chars[id] = { id, name: msg.name || id, el: msg.el || '', rarity: 4, level: 80, uncap: 4, manual: true, loc: '手动标记' };
-        s.ownedCharIds = Object.keys(s.inventory.chars);
-        return s;
-      });
-      sendResponse({ ok: true, state });
-      return;
-    }
-    if (msg.type === 'NAVIGATE_GAME_ROUTE') {
-      const res = await navigateGameTab(msg.route);
-      sendResponse(res);
-      return;
-    }
-    if (msg.type === 'GM_XHR_PROXY') {
-      const req = msg.req || {};
-      try {
-        const resp = await fetch(req.url, {
-          method: req.method || 'GET',
-          headers: req.headers || {},
-          body: req.data != null ? req.data : undefined
-        });
-        const text = await resp.text();
-        sendResponse({ ok: resp.ok, status: resp.status, text });
-      } catch (e) {
-        sendResponse({ ok: false, status: 0, error: String(e?.message || e) });
-      }
-      return;
-    }
-    if (msg.type === 'PASSIVE_OBSERVE') {
-      const p = msg.payload || {};
-      const state = await updateLiveState(s => {
-        if (typeof p.blhxfyDetected === 'boolean') s.blhxfyDetected = p.blhxfyDetected;
-        if (typeof p.blhxfyMode === 'string' && p.blhxfyMode) s.blhxfyMode = p.blhxfyMode;
-        if (typeof p.contentUrl === 'string' && p.contentUrl) s.contentInjectedUrl = p.contentUrl;
-        if (typeof p.textTranslatedCount === 'number' && p.textTranslatedCount > 0) s.lastTextTranslatedCount = p.textTranslatedCount;
-        if (p.syncProgress) {
-          if (p.syncProgress.doneWithDedupe) {
-            const cCnt = Object.keys(s.inventory.chars || {}).length;
-            const allW = Object.values(s.inventory.weapons || {});
-            const bagW = allW.filter(w => !w.loc || w.loc === '背包').length;
-            const stashW = allW.length - bagW;
-            const allS = Object.values(s.inventory.summons || {});
-            const bagS = allS.filter(sm => !sm.loc || sm.loc === '背包').length;
-            const stashS = allS.length - bagS;
-            const mCnt = Object.keys(s.inventory.materials || {}).length;
-            const note = p.syncProgress.missingNote ? `（${p.syncProgress.missingNote}）` : '';
-            s.inventory.lastFullAutoSyncAt = Date.now();
-            s.syncProgress = {
-              running: false,
-              pct: 100,
-              step: `✓ 实时库已同步：角色 ${cCnt}｜武器 ${bagW}包+${stashW}仓｜召唤 ${bagS}包+${stashS}仓｜素材 ${mCnt}${note}`
-            };
-          } else {
-            s.syncProgress = p.syncProgress;
-          }
-        }
-        if (typeof p.playerRank === 'number' && p.playerRank > 0) { s.playerRank = p.playerRank; s.hasLiveGameData = true; }
-        if (typeof p.crystals === 'number') { s.crystals = p.crystals; s.hasLiveGameData = true; }
-        if (typeof p.sandboxAap === 'number') {
-          s.sandboxAap = p.sandboxAap;
-          s.hasLiveGameData = true;
-          if (s.tasks.sandbox_aap) {
-            s.tasks.sandbox_aap.reward = `${p.sandboxAap}/${s.sandboxAapMax}`;
-            s.tasks.sandbox_aap.done = p.sandboxAap < 85;
-          }
-        }
-        if (typeof p.proRemainCount === 'number') {
-          s.hasLiveGameData = true;
-          const pro = (s.dailyRaids || []).find(r => r.id === 'raid_pro');
-          if (pro) pro.done = p.proRemainCount === 0 ? pro.target : 0;
-        }
-        if (Array.isArray(p.liveEvents) && p.liveEvents.length > 0) {
-          s.hasLiveGameData = true;
-          const byRoute = new Map((s.liveEvents || []).map(e => [e.route, e]));
-          for (const ev of p.liveEvents) {
-            const prev = byRoute.get(ev.route) || {};
-            byRoute.set(ev.route, {
-              ...prev,
-              ...ev,
-              startMs: ev.startMs || prev.startMs || 0,
-              endMs: ev.endMs || prev.endMs || 0
-            });
-          }
-          s.liveEvents = sanitizeLiveEvents(Array.from(byRoute.values()));
-        }
-        if (p.coopCompleted === true && s.tasks.coop_daily) { s.tasks.coop_daily.done = true; s.hasLiveGameData = true; }
-        if (p.gachaContext) s.gachaContext = { ...s.gachaContext, ...p.gachaContext };
+  });
 
-        if (Array.isArray(p.capturedChars) && p.capturedChars.length > 0) {
-          s.hasLiveGameData = true;
-          for (const c of p.capturedChars) {
-            const prev = s.inventory.chars[c.id] || {};
-            s.inventory.chars[c.id] = { ...prev, ...c, userNpcId: c.userNpcId || prev.userNpcId || '', live: true };
+  chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    (async () => {
+      if (msg.type === 'GET_ALL') {
+        const data = await ensureInitialized();
+        updateBadgeCount(data.state);
+        sendResponse({ ok: true, ...data, panelOpen: panelWindowId !== null });
+        return;
+      }
+      if (msg.type === 'UPDATE_SETTINGS') {
+        const settings = await updateSettings(msg.patch || {});
+        sendResponse({ ok: true, settings });
+        return;
+      }
+      if (msg.type === 'SET_MINI_MODE') {
+        const settings = await setMiniMode(msg.mini, sender?.tab?.windowId, msg.chromeW, msg.chromeH);
+        sendResponse({ ok: true, settings });
+        return;
+      }
+      if (msg.type === 'TOGGLE_PANEL') {
+        const res = await togglePanel();
+        sendResponse({ ok: true, ...res });
+        return;
+      }
+      if (msg.type === 'OPEN_PANEL') {
+        await openOrFocusPanel();
+        sendResponse({ ok: true, panelVisible: true });
+        return;
+      }
+      if (msg.type === 'RUN_FULL_SYNC') {
+        const count = await broadcastToGameTabs({ type: 'RUN_FULL_SYNC' });
+        autoSyncChineseWikiEvents();
+        sendResponse({ ok: count > 0, reason: count > 0 ? '' : '未检测到打开的 GBF 游戏页面' });
+        return;
+      }
+      if (msg.type === 'FORCE_INJECT_GAME') {
+        const res = await ensureInjectedOnGameTabs();
+        await broadcastToGameTabs({ type: 'FORCE_RESCAN' });
+        sendResponse({ ok: res.injected > 0, ...res });
+        return;
+      }
+      if (msg.type === 'SAVE_WIKI_EVENTS') {
+        const state = await updateLiveState(s => {
+          s.wikiEvents = sanitizeWikiEvents(msg.events);
+          s.wikiEventsMeta = { syncedAt: msg.syncedAt || '', source: msg.source || '灰机中文 Wiki', autoError: '' };
+          return s;
+        });
+        sendResponse({ ok: true, state });
+        return;
+      }
+      if (msg.type === 'TOGGLE_TASK') {
+        const state = await updateLiveState(s => {
+          if (s.tasks[msg.taskId]) s.tasks[msg.taskId].done = !s.tasks[msg.taskId].done;
+          return s;
+        });
+        sendResponse({ ok: true, state });
+        return;
+      }
+      if (msg.type === 'ADD_TASK') {
+        const state = await updateLiveState(s => {
+          const label = String(msg.label || '').trim().slice(0, 40);
+          const period = ['daily', 'weekly', 'monthly'].includes(msg.period) ? msg.period : 'daily';
+          const reward = String(msg.reward || '自定义').trim().slice(0, 14);
+          const route = String(msg.route || '').trim().replace(/^#\/?/, '');
+          if (label) {
+            s.tasks['custom_' + Date.now()] = { done: false, period, mode: 'manual', label, reward, route, custom: true };
           }
-          s.ownedCharIds = Object.keys(s.inventory.chars);
-          s.inventory.lastCharSyncAt = Date.now();
+          return s;
+        });
+        sendResponse({ ok: true, state });
+        return;
+      }
+      if (msg.type === 'DELETE_TASK') {
+        const state = await updateLiveState(s => {
+          if (s.tasks[msg.taskId]?.custom) delete s.tasks[msg.taskId];
+          return s;
+        });
+        sendResponse({ ok: true, state });
+        return;
+      }
+      if (msg.type === 'UPDATE_DAILY_RAID') {
+        const state = await updateLiveState(s => {
+          const item = (s.dailyRaids || []).find(r => r.id === msg.raidId);
+          if (item) item.done = Math.max(0, Math.min(item.target, (item.done || 0) + Number(msg.delta || 0)));
+          return s;
+        });
+        sendResponse({ ok: true, state });
+        return;
+      }
+      if (msg.type === 'ADD_DAILY_RAID') {
+        const state = await updateLiveState(s => {
+          const name = String(msg.name || '').trim();
+          const target = Math.max(1, Math.min(99, Number(msg.target || 1)));
+          const route = String(msg.route || 'quest/assist').trim().replace(/^#\/?/, '') || 'quest/assist';
+          if (name) s.dailyRaids = [...(s.dailyRaids || []), { id: 'raid_' + Date.now(), name, done: 0, target, route }];
+          return s;
+        });
+        sendResponse({ ok: true, state });
+        return;
+      }
+      if (msg.type === 'DELETE_DAILY_RAID') {
+        const state = await updateLiveState(s => {
+          s.dailyRaids = (s.dailyRaids || []).filter(r => r.id !== msg.raidId);
+          return s;
+        });
+        sendResponse({ ok: true, state });
+        return;
+      }
+      if (msg.type === 'TOGGLE_MANUAL_CHAR') {
+        const state = await updateLiveState(s => {
+          const id = String(msg.charId || '');
+          if (!id) return s;
+          if (s.inventory.chars[id]) delete s.inventory.chars[id];
+          else s.inventory.chars[id] = { id, name: msg.name || id, el: msg.el || '', rarity: 4, level: 80, maxLevel: 80, uncap: 4, manual: true, loc: '手动标记' };
+          return s;
+        });
+        sendResponse({ ok: true, state });
+        return;
+      }
+      if (msg.type === 'NAVIGATE_GAME_ROUTE') {
+        const res = await navigateGameTab(msg.route);
+        sendResponse(res);
+        return;
+      }
+      if (msg.type === 'GM_XHR_PROXY') {
+        const req = msg.req || {};
+        try {
+          const resp = await fetch(req.url, {
+            method: req.method || 'GET',
+            headers: req.headers || {},
+            body: req.data != null ? req.data : undefined
+          });
+          const text = await resp.text();
+          sendResponse({ ok: resp.ok, status: resp.status, text });
+        } catch (e) {
+          sendResponse({ ok: false, status: 0, error: String(e?.message || e) });
         }
-        if (Array.isArray(p.expeditionParty)) {
-          s.hasLiveGameData = true;
-          s.inventory.expeditionParty = p.expeditionParty;
-        }
-        if (Array.isArray(p.capturedWeapons) && p.capturedWeapons.length > 0) {
-          s.hasLiveGameData = true;
-          for (const w of p.capturedWeapons) {
-            const key = w.uid || `${w.id}_${w.loc || '背包'}`;
-            const prev = s.inventory.weapons[key] || {};
-            s.inventory.weapons[key] = { ...prev, ...w, kind: w.kind || prev.kind || 0, live: true };
-          }
-          s.inventory.lastWeaponSyncAt = Date.now();
-        }
-        if (Array.isArray(p.capturedSummons) && p.capturedSummons.length > 0) {
-          s.hasLiveGameData = true;
-          for (const sm of p.capturedSummons) {
-            const key = sm.uid || `${sm.id}_${sm.loc || '背包'}`;
-            const prev = s.inventory.summons[key] || {};
-            s.inventory.summons[key] = { ...prev, ...sm, live: true };
-          }
-          s.inventory.lastSummonSyncAt = Date.now();
-        }
-        if (Array.isArray(p.capturedMaterials) && p.capturedMaterials.length > 0) {
-          s.hasLiveGameData = true;
-          for (const m of p.capturedMaterials) {
-            s.inventory.materials[m.id] = { ...m, live: true };
-          }
-          recomputeMaterialDerivations(s);
-          s.inventory.lastMaterialSyncAt = Date.now();
-        }
-        return s;
-      });
-      sendResponse({ ok: true, state });
-      return;
-    }
-    sendResponse({ ok: false, error: 'UNKNOWN_MESSAGE' });
-  })();
-  return true;
-});
+        return;
+      }
+      if (msg.type === 'PASSIVE_OBSERVE') {
+        const state = await updateLiveState(s => applyPassiveObserve(s, msg.payload || {}));
+        sendResponse({ ok: true, state });
+        return;
+      }
+      sendResponse({ ok: false, error: 'UNKNOWN_MESSAGE' });
+    })();
+    return true;
+  });
+}
