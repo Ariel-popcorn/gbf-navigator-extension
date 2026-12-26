@@ -37,7 +37,11 @@
   let invLocFilter = 'all'; // 'all' | 'bag' | 'stash'
   let invQuery = '';
   let invElement = 'all';
-  let invOnlyOwned = false;
+  let invRarity = 'all'; // 'all' | '4' | '3' | '2'
+  let invWeaponKind = 0; // 0 = 全部, 1..10 = 剑短枪斧杖铳拳弓琴刀
+  let invUncap = 'all'; // 'all' | '5plus' | '4' | '3' | 'low' | 'unmax'
+  let invSort = 'default'; // 'default' | 'count' | 'uncap' | 'level' | 'gw'
+  let invOnlyOwned = true;
   let teamsFreshOnly = true; // 默认严格只看近 2 年（当前年份-1 ~ 当前年份，即 2025-2026）时效核验攻略！
 
   const CUR_YEAR = new Date().getFullYear();
@@ -518,9 +522,9 @@
       <div class="ribbon">巴武 / U武 / 终末法武 / 龙武 / 极星器 实盘进度</div>
       <div class="box">
         ${fmtCoreRow('bahamut_dagger', '巴哈姆特武器（巴武）', real.coreSummary.baha)}
-        ${fmtCoreRow('ultima_sword', '终极武器（U武 / 欧米茄）', real.coreSummary.ultima)}
-        ${fmtCoreRow('dark_opus_water', '终末神器（法武）', real.coreSummary.opus)}
-        ${fmtCoreRow('draconic_fire', '龙之武器（龙武）', real.coreSummary.drac)}
+        ${fmtCoreRow('ultima_weapon', '终极武器（U武 / 欧米茄）', real.coreSummary.ultima)}
+        ${fmtCoreRow('dark_opus', '终末神器（法武）', real.coreSummary.opus)}
+        ${fmtCoreRow('draconic_weapon', '龙之武器（龙武）', real.coreSummary.drac)}
         ${fmtCoreRow('', '极星器（团战极星）', real.coreSummary.celestial)}
       </div>
     `;
@@ -604,69 +608,87 @@
     let listHtml = '';
 
     if (invSubTab === 'chars') {
-      // 合并：已真实采集的角色 + 图鉴 271 核心角色（可搜索并手动点选标记）
+      // 合并：已真实采集的角色 + 图鉴 271 核心角色（支持游戏同款多维筛选：属性 / 稀有度 / 练度突破 / 持有状态 / 排序）
       const merged = new Map();
       for (const [id, c] of Object.entries(IDX.charDict || {})) {
-        merged.set(id, { id, name: c.zh || c.en, en: c.en, gw: c.gw || '', owned: ownedSet.has(id), live: Boolean(inv.chars[id]?.live), level: inv.chars[id]?.level || '' });
+        const defaultRar = id.startsWith('304') ? 4 : id.startsWith('303') ? 3 : 2;
+        merged.set(id, {
+          id, name: c.zh || c.en, en: c.en, el: '', rarity: defaultRar,
+          gw: c.gw || '', owned: ownedSet.has(id), live: Boolean(inv.chars[id]?.live),
+          level: Number(inv.chars[id]?.level || 0),
+          maxLevel: Number(inv.chars[id]?.maxLevel || 0),
+          uncap: Number(inv.chars[id]?.uncap || 0)
+        });
       }
       for (const [id, c] of Object.entries(inv.chars || {})) {
         const prev = merged.get(id);
         merged.set(id, {
           id,
-          name: prev?.name || c.name || id,
+          name: prev?.name || resolveZhName('char', id, c.name),
           en: prev?.en || c.name || '',
-          el: c.el || '',
+          el: c.el || prev?.el || '',
+          rarity: Number(c.rarity || prev?.rarity || (id.startsWith('304') ? 4 : id.startsWith('303') ? 3 : 2)),
           gw: prev?.gw || '',
           owned: true,
           live: Boolean(c.live),
-          level: c.level || ''
+          level: Number(c.level || 0),
+          maxLevel: Number(c.maxLevel || (c.rarity === 4 ? 80 : c.rarity === 3 ? 60 : 50)),
+          uncap: Number(c.uncap || 0)
         });
       }
       let rows = Array.from(merged.values());
       if (invOnlyOwned) rows = rows.filter(r => r.owned);
-      if (invElement !== 'all') rows = rows.filter(r => !r.el || r.el === invElement);
+      if (invElement !== 'all') rows = rows.filter(r => r.el === invElement);
+      if (invRarity !== 'all') rows = rows.filter(r => String(r.rarity) === invRarity);
+      if (invUncap === 'unmax') rows = rows.filter(r => r.owned && r.maxLevel > 0 && r.level < r.maxLevel);
+      else if (invUncap === '5plus') rows = rows.filter(r => r.uncap >= 5);
+      else if (invUncap === '4') rows = rows.filter(r => r.uncap === 4);
+      else if (invUncap === 'low') rows = rows.filter(r => r.uncap <= 3);
       if (q) rows = rows.filter(r => `${r.name} ${r.en} ${r.id}`.toLowerCase().includes(q));
-      rows.sort((a, b) => Number(b.owned) - Number(a.owned) || (parseFloat(b.gw || 0) - parseFloat(a.gw || 0)));
 
-      listHtml = rows.slice(0, 60).map(r => {
-        const icon = gbfCdnIcon('char', r.id);
-        const liveRec = inv.chars[r.id] || {};
-        const uncapRoute = liveRec.userNpcId ? `evolution/npc/confirm/${liveRec.userNpcId}` : 'evolution/npc/base';
-        return `
-          <div class="inv-row">
-            <img class="inv-thumb" src="${icon}" onerror="this.src='${assetUrl('assets/icon-48.png')}'" alt="" />
-            <div style="flex:1;min-width:0;">
-              <div>${dynamicHoverSpan({ kind: '角色', id: r.id, name: r.name, sub: `${r.gw ? 'GW ' + r.gw : 'ID ' + r.id}${r.level ? ' · Lv' + r.level : ''}`, desc: r.en, icon })}</div>
-              <div style="font-size:10px;color:var(--text-muted);">${esc(r.en)} ${r.gw ? `· GW ${esc(r.gw)}` : ''} ${r.live ? '· 真实同步✓' : ''}</div>
+      if (invSort === 'level') rows.sort((a, b) => b.level - a.level || b.uncap - a.uncap);
+      else if (invSort === 'uncap') rows.sort((a, b) => b.uncap - a.uncap || b.level - a.level);
+      else rows.sort((a, b) => Number(b.owned) - Number(a.owned) || (parseFloat(b.gw || 0) - parseFloat(a.gw || 0)) || b.rarity - a.rarity || b.level - a.level);
+
+      const rarTag = (r) => r === 4 ? 'SSR' : r === 3 ? 'SR' : 'R';
+      listHtml = (rows.length > 0 ? `<div style="font-size:10px;color:var(--text-muted);padding:0 2px 4px;">筛选命中 ${rows.length} 名角色（展示前 80 名）</div>` : '') +
+        (rows.slice(0, 80).map(r => {
+          const icon = gbfCdnIcon('char', r.id);
+          const liveRec = inv.chars[r.id] || {};
+          const uncapRoute = liveRec.userNpcId ? `evolution/npc/confirm/${liveRec.userNpcId}` : 'evolution/npc/base';
+          return `
+            <div class="inv-row">
+              <img class="inv-thumb" src="${icon}" onerror="this.src='${assetUrl('assets/icon-48.png')}'" alt="" />
+              <div style="flex:1;min-width:0;">
+                <div>${dynamicHoverSpan({ kind: '角色', id: r.id, name: r.name, sub: `${rarTag(r.rarity)} · ${r.uncap}★${r.level ? ' · Lv' + r.level : ''}${r.gw ? ' · GW ' + r.gw : ''}`, desc: r.en, icon })}</div>
+                <div style="font-size:10px;color:var(--text-muted);">${rarTag(r.rarity)} ｜ ${r.uncap}★${r.level ? ` Lv${r.level}` : ''} ${r.gw ? `· GW ${esc(r.gw)}` : ''} ${r.live ? '· 实盘✓' : ''}</div>
+              </div>
+              <div style="display:flex;gap:4px;">
+                ${r.owned ? `<button class="btn btn-sm" data-nav-route="${esc(uncapRoute)}" title="直达该角色的上限解放（突破等级）页面">突破↗</button>` : ''}
+                <button class="btn btn-sm ${r.owned ? 'btn-gold' : ''}" data-manual-char="${esc(r.id)}" data-char-name="${esc(r.name)}">${r.owned ? '✓ 已持有' : '+ 标记'}</button>
+              </div>
             </div>
-            <div style="display:flex;gap:4px;">
-              ${r.owned ? `<button class="btn btn-sm" data-nav-route="${esc(uncapRoute)}" title="直达该角色的上限解放（突破等级）页面">突破↗</button>` : ''}
-              <button class="btn btn-sm ${r.owned ? 'btn-gold' : ''}" data-manual-char="${esc(r.id)}" data-char-name="${esc(r.name)}">${r.owned ? '✓ 已持有' : '+ 标记'}</button>
-            </div>
-          </div>
-        `;
-      }).join('') || `<div class="box" style="color:var(--text-muted);text-align:center;">没有匹配的角色</div>`;
+          `;
+        }).join('') || `<div class="box" style="color:var(--text-muted);text-align:center;">当前筛选条件下无匹配角色（可切回「全」属性或「全部图鉴」查看）</div>`);
     } else if (invSubTab === 'weapons') {
       let rows = Object.values(inv.weapons || {});
       if (invLocFilter === 'bag') rows = rows.filter(r => !r.loc || r.loc === '背包');
       else if (invLocFilter === 'stash') rows = rows.filter(r => r.loc && r.loc.includes('仓库'));
       if (invElement !== 'all') rows = rows.filter(r => r.el === invElement);
+      if (invRarity !== 'all') rows = rows.filter(r => String(r.rarity || 4) === invRarity);
+      if (invWeaponKind > 0) rows = rows.filter(r => Number(r.kind || 0) === invWeaponKind);
+      if (invUncap === '5plus') rows = rows.filter(r => Number(r.uncap || 0) >= 5);
+      else if (invUncap === '4') rows = rows.filter(r => Number(r.uncap || 0) === 4);
+      else if (invUncap === '3') rows = rows.filter(r => Number(r.uncap || 0) === 3);
+      else if (invUncap === 'low') rows = rows.filter(r => Number(r.uncap || 0) <= 2);
       if (q) rows = rows.filter(r => `${resolveZhName('weapon', r.id, r.name)} ${r.name} ${r.id} ${r.loc || ''}`.toLowerCase().includes(q));
 
-      // 按武器种类（masterId）聚合统计总数量、背包/仓库分布与突破等级概况，点击任意一种武器弹出各突破星级明细！
       const grouped = new Map();
       for (const w of rows) {
         if (!grouped.has(w.id)) {
           grouped.set(w.id, {
-            id: w.id,
-            zhName: resolveZhName('weapon', w.id, w.name),
-            origName: w.name,
-            el: w.el,
-            items: [],
-            bagCnt: 0,
-            stashCnt: 0,
-            maxUncap: 0,
-            maxLv: 0
+            id: w.id, zhName: resolveZhName('weapon', w.id, w.name), origName: w.name, el: w.el,
+            kind: Number(w.kind || 0), items: [], bagCnt: 0, stashCnt: 0, maxUncap: 0, maxLv: 0
           });
         }
         const g = grouped.get(w.id);
@@ -675,19 +697,24 @@
         g.maxUncap = Math.max(g.maxUncap, Number(w.uncap || 0));
         g.maxLv = Math.max(g.maxLv, Number(w.level || 0));
       }
-      const species = Array.from(grouped.values()).sort((a, b) => b.items.length - a.items.length || b.maxUncap - a.maxUncap || b.maxLv - a.maxLv);
+      const species = Array.from(grouped.values());
+      if (invSort === 'uncap') species.sort((a, b) => b.maxUncap - a.maxUncap || b.maxLv - a.maxLv || b.items.length - a.items.length);
+      else if (invSort === 'level') species.sort((a, b) => b.maxLv - a.maxLv || b.maxUncap - a.maxUncap);
+      else species.sort((a, b) => b.items.length - a.items.length || b.maxUncap - a.maxUncap || b.maxLv - a.maxLv);
 
+      const kindNameOf = (k) => (CAT.weaponKinds || []).find(x => x.id === k)?.label || '';
       listHtml = species.length > 0
         ? `<div style="font-size:10px;color:var(--text-muted);padding:2px 2px 4px;">共 ${species.length} 种 / ${rows.length} 把 · <strong>点击任意一种武器查看 0★~5★ 突破数量明细</strong></div>` +
           species.slice(0, 100).map(g => {
             const icon = gbfCdnIcon('weapon_m', g.id);
             const locText = g.stashCnt > 0 ? `背包 ${g.bagCnt} · 仓库 ${g.stashCnt}` : `背包 ${g.bagCnt}`;
+            const kLbl = g.kind ? `[${kindNameOf(g.kind)}] ` : '';
             return `
               <div class="inv-row is-clickable" data-species-kind="weapon" data-species-id="${esc(g.id)}" title="点击查看该武器的各突破等级（0★~5★）与位置明细">
                 <img class="inv-thumb-wide" src="${icon}" onerror="this.src='${assetUrl('assets/icon-48.png')}'" alt="" />
                 <div style="flex:1;min-width:0;">
-                  <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${dynamicHoverSpan({ kind: '武器', id: g.id, name: g.zhName, sub: `共 ${g.items.length} 把 · ${locText} · 最高 ${g.maxUncap}★ Lv${g.maxLv}`, desc: g.origName !== g.zhName ? g.origName : `武器ID: ${g.id}`, icon })}</div>
-                  <div style="font-size:10px;color:var(--text-muted);">${locText} ｜ 最高 ${g.maxUncap}★ Lv${g.maxLv}</div>
+                  <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${dynamicHoverSpan({ kind: '武器', id: g.id, name: g.zhName, sub: `${kLbl}共 ${g.items.length} 把 · ${locText} · 最高 ${g.maxUncap}★ Lv${g.maxLv}`, desc: g.origName !== g.zhName ? g.origName : `武器ID: ${g.id}`, icon })}</div>
+                  <div style="font-size:10px;color:var(--text-muted);">${kLbl}${locText} ｜ 最高 ${g.maxUncap}★ Lv${g.maxLv}</div>
                 </div>
                 <div style="display:flex;align-items:center;gap:4px;">
                   <span class="inv-count-pill">×${g.items.length}</span>
@@ -697,29 +724,26 @@
             `;
           }).join('')
         : `<div class="box dashed-gold" style="text-align:center;font-size:11px;">
-             尚未读取到武器（背包 + 仓库）。点上方 <strong>[⚡ 一键读取]</strong> 或进游戏仓库页自动同步！
+             当前筛选条件下无匹配武器（若刚升级 v2.0.0 需识别武器种，点上方 <strong>[⚡ 一键读取]</strong> 刷新一次即可）。
            </div>`;
     } else if (invSubTab === 'summons') {
       let rows = Object.values(inv.summons || {});
       if (invLocFilter === 'bag') rows = rows.filter(r => !r.loc || r.loc === '背包');
       else if (invLocFilter === 'stash') rows = rows.filter(r => r.loc && r.loc.includes('仓库'));
       if (invElement !== 'all') rows = rows.filter(r => r.el === invElement);
+      if (invRarity !== 'all') rows = rows.filter(r => String(r.rarity || 4) === invRarity);
+      if (invUncap === '5plus') rows = rows.filter(r => Number(r.uncap || 0) >= 5);
+      else if (invUncap === '4') rows = rows.filter(r => Number(r.uncap || 0) === 4);
+      else if (invUncap === '3') rows = rows.filter(r => Number(r.uncap || 0) === 3);
+      else if (invUncap === 'low') rows = rows.filter(r => Number(r.uncap || 0) <= 2);
       if (q) rows = rows.filter(r => `${resolveZhName('summon', r.id, r.name)} ${r.name} ${r.id} ${r.loc || ''}`.toLowerCase().includes(q));
 
-      // 按召唤石种类（masterId）聚合统计总数量与突破等级，点击任意一种召唤石弹出 0★~5★ 数量明细！
       const grouped = new Map();
       for (const sm of rows) {
         if (!grouped.has(sm.id)) {
           grouped.set(sm.id, {
-            id: sm.id,
-            zhName: resolveZhName('summon', sm.id, sm.name),
-            origName: sm.name,
-            el: sm.el,
-            items: [],
-            bagCnt: 0,
-            stashCnt: 0,
-            maxUncap: 0,
-            maxLv: 0
+            id: sm.id, zhName: resolveZhName('summon', sm.id, sm.name), origName: sm.name, el: sm.el,
+            items: [], bagCnt: 0, stashCnt: 0, maxUncap: 0, maxLv: 0
           });
         }
         const g = grouped.get(sm.id);
@@ -728,7 +752,10 @@
         g.maxUncap = Math.max(g.maxUncap, Number(sm.uncap || 0));
         g.maxLv = Math.max(g.maxLv, Number(sm.level || 0));
       }
-      const species = Array.from(grouped.values()).sort((a, b) => b.items.length - a.items.length || b.maxUncap - a.maxUncap || b.maxLv - a.maxLv);
+      const species = Array.from(grouped.values());
+      if (invSort === 'uncap') species.sort((a, b) => b.maxUncap - a.maxUncap || b.maxLv - a.maxLv || b.items.length - a.items.length);
+      else if (invSort === 'level') species.sort((a, b) => b.maxLv - a.maxLv || b.maxUncap - a.maxUncap);
+      else species.sort((a, b) => b.items.length - a.items.length || b.maxUncap - a.maxUncap || b.maxLv - a.maxLv);
 
       listHtml = species.length > 0
         ? `<div style="font-size:10px;color:var(--text-muted);padding:2px 2px 4px;">共 ${species.length} 种 / ${rows.length} 个 · <strong>点击任意一种召唤石查看 0★~5★ 突破数量明细</strong></div>` +
@@ -750,7 +777,7 @@
             `;
           }).join('')
         : `<div class="box dashed-gold" style="text-align:center;font-size:11px;">
-             尚未读取到召唤石（背包 + 仓库）。点上方 <strong>[⚡ 一键读取]</strong> 或进游戏仓库页自动同步！
+             当前筛选条件下无匹配召唤石（可切换「全」属性/星级或点上方一键读取）。
            </div>`;
     } else if (invSubTab === 'materials') {
       let rows = Object.values(inv.materials || {});
@@ -872,9 +899,8 @@
                   const wIcon = w.id ? gbfCdnIcon('weapon_m', w.id) : assetUrl('assets/icon-48.png');
                   return `
                     <div class="weapon-card ${w.core ? 'is-core' : ''}">
-                      ${w.count > 1 ? `<span class="weapon-cnt">×${w.count}</span>` : ''}
                       <img src="${wIcon}" onerror="this.src='${assetUrl('assets/icon-48.png')}'" alt="${esc(w.name)}" />
-                      <div class="unit-name">${dynamicHoverSpan({ kind: '副手武器', id: w.id, name: w.name, sub: `${w.count}把${w.role ? ' · ' + w.role : ''}`, desc: w.orig, icon: wIcon })}</div>
+                      <div class="unit-name">${dynamicHoverSpan({ kind: '副手武器', id: w.id, name: w.name, sub: `${w.count > 1 ? `盘中需 ${w.count} 把` : '1 把'}${w.role ? ' · ' + w.role : ''}`, desc: w.orig, icon: wIcon })}</div>
                     </div>
                   `;
                 }).join('')}
@@ -988,80 +1014,100 @@
         ` : ''}
       </div>
 
+      ${invSubTab !== 'materials' ? `
       <div class="el-chip-row" style="margin-top:0;">
-        ${[['all', '全'], ['fire', '火'], ['water', '水'], ['earth', '土'], ['wind', '风'], ['light', '光'], ['dark', '暗']].map(([k, l]) =>
+        ${[['all', '全属'], ['fire', '火'], ['water', '水'], ['earth', '土'], ['wind', '风'], ['light', '光'], ['dark', '暗']].map(([k, l]) =>
           `<button class="el-chip ${invElement === k ? 'selected' : ''}" data-inv-el="${k}" style="padding:2px 7px;">${l}</button>`
         ).join('')}
-      </div>
+      </div>` : ''}
+
+      ${(invSubTab === 'chars' || invSubTab === 'weapons' || invSubTab === 'summons') ? `
+        <div class="filter-bar">
+          <div class="seg-group">
+            ${[['all', '全稀'], ['4', 'SSR'], ['3', 'SR'], ...(invSubTab === 'chars' ? [['2', 'R']] : [])].map(([k, l]) =>
+              `<button class="seg-btn ${invRarity === k ? 'active' : ''}" data-inv-rar="${k}" style="padding:2px 6px;">${l}</button>`
+            ).join('')}
+          </div>
+          <div class="seg-group">
+            ${(invSubTab === 'chars'
+              ? [['all', '全突'], ['unmax', '未满级'], ['5plus', '5★+'], ['4', '4★'], ['low', '0~3★']]
+              : [['all', '全突'], ['5plus', '5★+'], ['4', '4★'], ['3', '3★'], ['low', '0~2★']]
+            ).map(([k, l]) =>
+              `<button class="seg-btn ${invUncap === k ? 'active' : ''}" data-inv-uncap="${k}" style="padding:2px 5px;">${l}</button>`
+            ).join('')}
+          </div>
+          <div class="seg-group">
+            ${(invSubTab === 'chars'
+              ? [['default', '评分'], ['level', '等级'], ['uncap', '星级']]
+              : [['default', '数量'], ['uncap', '星级'], ['level', '等级']]
+            ).map(([k, l]) =>
+              `<button class="seg-btn ${invSort === k ? 'active' : ''}" data-inv-sort="${k}" style="padding:2px 5px;">${l}↓</button>`
+            ).join('')}
+          </div>
+        </div>
+      ` : ''}
+
+      ${invSubTab === 'weapons' ? `
+        <div class="el-chip-row" style="margin-top:0;gap:4px;">
+          ${(CAT.weaponKinds || []).map(wk =>
+            `<button class="el-chip ${invWeaponKind === wk.id ? 'selected' : ''}" data-inv-wkind="${wk.id}" style="padding:1px 6px;font-size:10px;">${wk.label}</button>`
+          ).join('')}
+        </div>
+      ` : ''}
 
       <div class="inv-grid">${listHtml}</div>
     `;
   }
 
-  // ── Tab 5: 统一设置与汉化中心（内置官方 BLHXFY v2.9.5 自动装载 + 2026补漏 + 原风角标）──
+  // ── Tab 5: 统一设置与汉化中心（纯净版：BLHXFY v2.9.5 自动装载 + 登录自动实时同步 + 窗口透明度）──
   function renderSettings() {
     const blh = state.blhxfyDetected;
     const blhMode = state.blhxfyMode || 'none';
     const autoBlh = settings.autoLoadBlhxfy !== false;
-    const badgeMode = settings.imageBadgeMode || 'native_badge';
-    const placement = settings.imageBadgePlacement || 'bottom';
+    const autoSync = settings.autoSyncOnLogin !== false;
 
     const blhStatusHtml = blhMode === 'external'
-      ? '<span style="color:#7af0b3;">● 已检测到外部 BLHXFY（自动礼让，叠加 2026 补漏 + 原风角标）✓</span>'
+      ? '<span style="color:#7af0b3;">● 已检测到外部 BLHXFY（自动礼让，不重复加载）✓</span>'
       : (blhMode === 'bundled' || blh)
-        ? '<span style="color:#7af0b3;">● 已自动启用内置官方 BLHXFY v2.9.5 完整汉化（无需另装！）✓</span>'
-        : '<span style="color:#ffd369;">○ 等待刷新一次游戏页（刷新后自动加载内置 BLHXFY v2.9.5 完整汉化）</span>';
+        ? '<span style="color:#7af0b3;">● 已自动启用内置官方 BLHXFY v2.9.5 完整汉化 ✓</span>'
+        : '<span style="color:#ffd369;">○ 刷新一次游戏页即自动启动内置 BLHXFY v2.9.5</span>';
 
     return `
       <div class="ribbon">BLHXFY 完整汉化（自动检测 · 未装自动启用）</div>
       <div class="box accent-green">
         <div style="font-size:11px;margin-bottom:4px;">
-          <strong>[注入诊断]</strong> ${state.contentInjectedUrl ? `<span style="color:#7af0b3;">● 已连接游戏页 ✓</span>` : `<span style="color:#ff9494;">○ 尚未注入当前游戏页（请刷新游戏页或点下方强制注入）</span>`}
+          <strong>[连接状态]</strong> ${state.contentInjectedUrl ? `<span style="color:#7af0b3;">● 已自动接入游戏页 ✓</span>` : `<span style="color:#ff9494;">○ 尚未检测到打开的游戏页</span>`}
         </div>
         <div style="font-size:11px;margin-bottom:6px;">
           <strong>[BLHXFY 引擎]</strong> ${blhStatusHtml}
         </div>
-        <div style="font-size:10.5px;color:#8ed0ff;margin-bottom:6px;">
-          当前页叠加补漏：已补翻 <strong>${state.lastTextTranslatedCount || 0}</strong> 处 ｜ 已贴 <strong>${state.lastBadgeAppliedCount || 0}</strong> 个原风中文角标
-        </div>
         <div class="setting-row">
-          <span>未装 BLHXFY 时自动启用内置完整汉化</span>
+          <span>未装外部 BLHXFY 时自动启用内置完整汉化</span>
           <div class="seg-group">
             <button class="seg-btn ${autoBlh ? 'active' : ''}" data-set-autoblh="on">开启(推荐)</button>
             <button class="seg-btn ${!autoBlh ? 'active' : ''}" data-set-autoblh="off">关闭</button>
           </div>
         </div>
         <div class="setting-row">
-          <span>2026 补漏文本汉化总开关</span>
+          <span>2026 缺漏新词文本补翻</span>
           <div class="seg-group">
             <button class="seg-btn ${settings.translationEnabled ? 'active' : ''}" data-set-trans="on">开启</button>
             <button class="seg-btn ${!settings.translationEnabled ? 'active' : ''}" data-set-trans="off">关闭</button>
           </div>
         </div>
-        <button id="forceRescanBtn" class="btn btn-sm btn-gold btn-block" style="margin-top:6px;">⚡ 强制注入并立即汉化当前游戏页</button>
       </div>
 
-      <div class="ribbon">游戏内高频图片 · 原风中文角标</div>
+      <div class="ribbon">仓库实时持久化与登录自动同步</div>
       <div class="box accent-cyan">
-        <div class="setting-row">
-          <span>图片汉化模式</span>
-          <div class="seg-group">
-            <button class="seg-btn ${badgeMode === 'native_badge' ? 'active' : ''}" data-badge-mode="native_badge">原风角标(推荐)</button>
-            <button class="seg-btn ${badgeMode === 'local_replace' ? 'active' : ''}" data-badge-mode="local_replace">本地替图</button>
-            <button class="seg-btn ${badgeMode === 'off' ? 'active' : ''}" data-badge-mode="off">关闭</button>
-          </div>
+        <div style="font-size:11px;color:var(--text-muted);margin-bottom:6px;">
+          已读取的角色 / 武器 / 召唤 / 稀有素材永久保存在本地，无需每次登录重注；打本、抽卡、领奖、突破时自动实时增量更新。
         </div>
         <div class="setting-row">
-          <span>原风角标位置</span>
+          <span>每次登录自动静默校验仓库（超 6 小时自动更新）</span>
           <div class="seg-group">
-            <button class="seg-btn ${placement === 'bottom' ? 'active' : ''}" data-badge-pos="bottom">底部原风铭牌</button>
-            <button class="seg-btn ${placement === 'center' ? 'active' : ''}" data-badge-pos="center">居中原风覆字</button>
+            <button class="seg-btn ${autoSync ? 'active' : ''}" data-set-autosync="on">开启(推荐)</button>
+            <button class="seg-btn ${!autoSync ? 'active' : ''}" data-set-autosync="off">手动</button>
           </div>
-        </div>
-        <div class="badge-preview-stage">
-          <div class="preview-tile"><div class="preview-tile-lbl">原日文按钮</div><div class="mock-diamond">クエスト</div></div>
-          <div class="preview-tile"><div class="preview-tile-lbl">底部原风铭牌</div><div class="mock-diamond">クエスト<div class="mock-native-badge">任务</div></div></div>
-          <div class="preview-tile"><div class="preview-tile-lbl">居中原风覆字</div><div class="mock-diamond">クエスト<div class="mock-native-badge center">任 务</div></div></div>
         </div>
       </div>
 
@@ -1084,9 +1130,6 @@
         <div style="display:flex;gap:6px;margin-top:8px;">
           <button id="settingsMiniBtn" class="btn" style="flex:1;">切换为 2 行迷你窗口</button>
           <button id="previewGachaBtn" class="btn btn-gold" style="flex:1;">预览卡池评估弹窗</button>
-        </div>
-        <div style="display:flex;gap:6px;margin-top:6px;">
-          <button id="syncCloudBtn" class="btn btn-block">同步 GitHub 攻略站快照（${esc(state.cloudSync?.lastSyncedAt || '2026-12-26')}）</button>
         </div>
       </div>
     `;
@@ -1135,12 +1178,15 @@
     openDrawer(`待办明细（共 ${st.total} 项）`, html);
   }
 
-  // ── 长按材料浮层 —— 最值刷点 & 按真实仓库 Box 匹配配队 ──
+  // ── 长按材料浮层 —— 最值刷点 & 严格克属/实盘匹配 2025-2026 副本配队 ──
   function openLongPressMaterialDrawer(matId) {
-    const guide = CAT.farmingGuides[matId] || CAT.farmingGuides._default;
+    const guideKey = CAT.farmingGuides[matId]
+      ? matId
+      : (/_quartz$/i.test(matId) ? '_quartz_common' : '_default');
+    const guide = CAT.farmingGuides[guideKey] || CAT.farmingGuides._default;
     const owned = new Set(Object.keys(state.inventory?.chars || {}));
 
-    const spotsHtml = guide.spots.map(sp => `
+    const spotsHtml = (guide.spots || []).map(sp => `
       <div class="box accent-${sp.accent}">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
           <strong style="color:var(--text-gold);">[${esc(sp.tag)}]</strong>
@@ -1151,38 +1197,83 @@
       </div>
     `).join('');
 
-    const rankedTeams = guide.teams.map(t => {
-      const hit = t.requiredCharIds.filter(id => owned.has(id)).length;
-      const total = t.requiredCharIds.length;
-      return { ...t, hit, total, ratio: total ? hit / total : 1 };
+    // 优先合并：1) 该材料专属克属沙盒队 + 2) 直接从 teams_index 读取该材料对应 Boss 的真实 2025-2026 核验配队！
+    const linkedSetups = [];
+    if (guide.linkedBossKeyword) {
+      const kw = guide.linkedBossKeyword.toLowerCase();
+      for (const b of IDX.bosses || []) {
+        if (!`${b.zh} ${b.en}`.toLowerCase().includes(kw)) continue;
+        for (const s of b.setups || []) {
+          if (s.year < MIN_FRESH_YEAR || s.year > CUR_YEAR) continue;
+          const trackable = (s.chars || []).filter(c => c.id);
+          const hit = trackable.filter(c => owned.has(c.id)).length;
+          const total = trackable.length || (s.chars || []).length;
+          linkedSetups.push({
+            title: `${b.zh} · ${s.title}`,
+            bossIcon: b.iconFile ? assetUrl(`assets/icons/${b.iconFile}`) : assetUrl('assets/icon-48.png'),
+            job: s.jobZh || '主角',
+            time: `${s.year} 攻略站实测`,
+            chars: (s.chars || []).slice(0, 5),
+            hit, total, ratio: total ? hit / total : 0,
+            altNote: (s.weapons && s.weapons.length) ? `主手/核心武：${s.weapons.slice(0, 4).map(w => w.name).join('、')}` : '点下方溯源查看完整盘子说明',
+            source: s.source
+          });
+        }
+      }
+      linkedSetups.sort((a, b) => b.ratio - a.ratio || b.hit - a.hit);
+    }
+
+    const staticTeams = (guide.teams || []).map(t => {
+      const hit = (t.requiredCharIds || []).filter(id => owned.has(id)).length;
+      const total = (t.requiredCharIds || []).length;
+      const bossEnt = CAT.entities[t.bossEntity];
+      return {
+        title: t.title,
+        bossIcon: bossEnt ? assetUrl(bossEnt.icon) : assetUrl('assets/icon-48.png'),
+        job: t.job,
+        time: t.time,
+        chars: t.chars || [],
+        hit, total, ratio: total ? hit / total : 1,
+        altNote: t.altNote,
+        source: t.source
+      };
     }).sort((a, b) => b.ratio - a.ratio);
 
-    const teamsHtml = rankedTeams.map(t => {
-      const full = t.hit === t.total;
-      const bossEnt = CAT.entities[t.bossEntity];
-      return `
-        <div class="box ${full ? 'accent-green' : 'accent-cyan'}">
-          <div style="display:flex;gap:10px;align-items:flex-start;">
-            ${bossEnt ? `<img src="${assetUrl(bossEnt.icon)}" style="width:44px;height:44px;border:1px solid var(--border-gold);object-fit:cover;" alt="" />` : ''}
-            <div style="flex:1;">
-              <div style="font-weight:700;color:${full ? '#7af0b3' : '#8ed0ff'};">[${t.hit}/${t.total} ${full ? '齐活' : `缺 ${t.total - t.hit}`}] ${esc(t.title)}</div>
-              <div style="font-size:10.5px;color:var(--text-muted);margin-top:3px;">主角：${esc(t.job)} ｜ ${esc(t.time)}</div>
-              <div style="margin-top:5px;display:flex;flex-wrap:wrap;gap:6px;">
-                ${t.chars.map(c => `<span>${entitySpan(c.entityKey, c.name)}${owned.has(c.id) ? '<span style="color:#7af0b3;">✓</span>' : '<span style="color:#ff8080;">(缺)</span>'}</span>`).join(' ')}
+    const allTeams = [...staticTeams, ...linkedSetups.slice(0, 3)];
+    const teamsHtml = allTeams.length > 0
+      ? allTeams.map(t => {
+          const full = t.total > 0 && t.hit === t.total;
+          return `
+            <div class="box ${full ? 'accent-green' : 'accent-cyan'}">
+              <div style="display:flex;gap:10px;align-items:flex-start;">
+                <img src="${t.bossIcon}" onerror="this.src='${assetUrl('assets/icon-48.png')}'" style="width:44px;height:44px;border:1px solid var(--border-gold);object-fit:cover;" alt="" />
+                <div style="flex:1;min-width:0;">
+                  <div style="font-weight:700;color:${full ? '#7af0b3' : '#8ed0ff'};">[${t.hit}/${t.total} ${full ? '齐活' : `缺 ${t.total - t.hit}`}] ${esc(t.title)}</div>
+                  <div style="font-size:10.5px;color:var(--text-muted);margin-top:3px;">主角：${esc(t.job)} ｜ ${esc(t.time)}</div>
+                  <div style="margin-top:5px;display:flex;flex-wrap:wrap;gap:6px;">
+                    ${t.chars.map(c => `<span>${c.entityKey ? entitySpan(c.entityKey, c.name) : esc(c.name)}${c.id ? (owned.has(c.id) ? '<span style="color:#7af0b3;">✓</span>' : '<span style="color:#ff8080;">(缺)</span>') : ''}</span>`).join(' ')}
+                  </div>
+                  <div style="margin-top:5px;font-size:11px;color:#dce6f2;">${esc(t.altNote)}</div>
+                </div>
               </div>
-              <div style="margin-top:5px;font-size:11px;color:#dce6f2;">${esc(t.altNote)}</div>
+              ${provenanceHtml(t.source)}
             </div>
-          </div>
-          ${provenanceHtml(t.source)}
-        </div>
-      `;
-    }).join('');
+          `;
+        }).join('')
+      : `<div class="box dashed-gold" style="font-size:11px;color:var(--text-muted);">该材料主要通过古战场勋章/月替/活动兑换获取，非单人副本掉落，按上方最值来源规划即可。</div>`;
 
-    openDrawer(`长按触发 · ${guide.materialName} 最值刷点 & 溯源配队`, `
+    const jumpBossBtn = guide.linkedBossKeyword && linkedSetups.length > 0
+      ? `<div class="box dashed-gold" style="text-align:center;">
+           <button class="btn btn-gold btn-block" data-jump-team-kw="${esc(guide.linkedBossKeyword)}">⚔ 在「副本配队」中展开「${esc(guide.linkedBossKeyword)}」完整 10 武器 + 6 召唤盘 ↗</button>
+         </div>`
+      : '';
+
+    openDrawer(`长按触发 · ${guide.materialName} 最值刷点 & 克属配队`, `
       <div class="ribbon">最值刷点排行（全链路可溯源）</div>
       ${spotsHtml}
-      <div class="ribbon">按你仓库 Box 匹配排序的速刷配队</div>
+      <div class="ribbon">按你真实仓库 Box 匹配的 2025–2026 速刷配队</div>
       ${teamsHtml}
+      ${jumpBossBtn}
     `);
   }
 
@@ -1478,7 +1569,14 @@
     });
     root.querySelectorAll('[data-track-el]').forEach(el => {
       el.addEventListener('click', async () => {
-        const map = { fire: 'alanaan_flb', water: 'haaselia_flb', dark: 'seox_150' };
+        const map = {
+          fire: 'alanaan_flb',
+          water: 'haaselia_flb',
+          earth: 'caim_flb',
+          wind: 'katzelia_flb',
+          light: 'fif_light',
+          dark: 'seox_150'
+        };
         const res = await sendMsg({ type: 'UPDATE_SETTINGS', patch: { activeGoalId: map[el.dataset.trackEl] || 'haaselia_flb' } });
         if (res.ok) settings = res.settings;
         activeTab = 'materials';
@@ -1509,12 +1607,29 @@
       row.addEventListener('pointercancel', cancelHold);
     });
 
-    // 仓库检索交互
+    // 仓库多维筛选交互（属性 / 稀有度 / 武器种 / 突破星级 / 排序）
     root.querySelectorAll('[data-inv-tab]').forEach(btn => {
-      btn.addEventListener('click', () => { invSubTab = btn.dataset.invTab; render(); });
+      btn.addEventListener('click', () => {
+        invSubTab = btn.dataset.invTab;
+        invUncap = 'all';
+        invSort = 'default';
+        render();
+      });
     });
     root.querySelectorAll('[data-inv-el]').forEach(btn => {
       btn.addEventListener('click', () => { invElement = btn.dataset.invEl; render(); });
+    });
+    root.querySelectorAll('[data-inv-rar]').forEach(btn => {
+      btn.addEventListener('click', () => { invRarity = btn.dataset.invRar; render(); });
+    });
+    root.querySelectorAll('[data-inv-uncap]').forEach(btn => {
+      btn.addEventListener('click', () => { invUncap = btn.dataset.invUncap; render(); });
+    });
+    root.querySelectorAll('[data-inv-sort]').forEach(btn => {
+      btn.addEventListener('click', () => { invSort = btn.dataset.invSort; render(); });
+    });
+    root.querySelectorAll('[data-inv-wkind]').forEach(btn => {
+      btn.addEventListener('click', () => { invWeaponKind = Number(btn.dataset.invWkind || 0); render(); });
     });
     const invInput = root.querySelector('#invSearchInput');
     if (invInput) {
@@ -1528,6 +1643,17 @@
     }
     const ownedBtn = root.querySelector('#invOwnedFilterBtn');
     if (ownedBtn) ownedBtn.addEventListener('click', () => { invOnlyOwned = !invOnlyOwned; render(); });
+
+    root.querySelectorAll('[data-jump-team-kw]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        closeDrawer();
+        activeTab = 'inventory';
+        invSubTab = 'teams';
+        invElement = 'all';
+        invQuery = btn.dataset.jumpTeamKw || '';
+        render();
+      });
+    });
 
     root.querySelectorAll('[data-species-id]').forEach(row => {
       row.addEventListener('click', () => {
@@ -1554,21 +1680,15 @@
         if (res.ok) { settings = res.settings; render(); }
       });
     });
+    root.querySelectorAll('[data-set-autosync]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const res = await sendMsg({ type: 'UPDATE_SETTINGS', patch: { autoSyncOnLogin: btn.dataset.setAutosync === 'on' } });
+        if (res.ok) { settings = res.settings; render(); }
+      });
+    });
     root.querySelectorAll('[data-set-trans]').forEach(btn => {
       btn.addEventListener('click', async () => {
         const res = await sendMsg({ type: 'UPDATE_SETTINGS', patch: { translationEnabled: btn.dataset.setTrans === 'on' } });
-        if (res.ok) { settings = res.settings; render(); }
-      });
-    });
-    root.querySelectorAll('[data-badge-mode]').forEach(btn => {
-      btn.addEventListener('click', async () => {
-        const res = await sendMsg({ type: 'UPDATE_SETTINGS', patch: { imageBadgeMode: btn.dataset.badgeMode } });
-        if (res.ok) { settings = res.settings; render(); }
-      });
-    });
-    root.querySelectorAll('[data-badge-pos]').forEach(btn => {
-      btn.addEventListener('click', async () => {
-        const res = await sendMsg({ type: 'UPDATE_SETTINGS', patch: { imageBadgePlacement: btn.dataset.badgePos } });
         if (res.ok) { settings = res.settings; render(); }
       });
     });

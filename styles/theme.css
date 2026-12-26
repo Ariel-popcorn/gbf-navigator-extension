@@ -545,6 +545,13 @@ body.is-mini .mini-shell {
   border: 1px solid rgba(43, 61, 87, 0.75);
   border-left: 3px solid var(--border-gold);
 }
+.filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
 .status-dot {
   color: #86f2ba;
   font-size: 11px;

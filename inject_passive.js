@@ -173,6 +173,7 @@
       id: masterId,
       name: master?.name || it?.name || masterId,
       el: EL_MAP[Number(master?.attribute || it?.attribute)] || '',
+      kind: Number(master?.kind || it?.kind || 0),
       rarity: Number(master?.rarity || it?.rarity || 4),
       level: Number(param?.level || it?.level || 1),
       skillLevel: Number(param?.skill_level || it?.skill_level || 1),
@@ -227,11 +228,12 @@
 
     const counts = { chars: 0, weapons: 0, summons: 0, items: 0, events: 0 };
 
-    // 1. 玩家等级 / 宝晶石 / 当期活动横幅
+    // 1. 玩家等级 / 宝晶石 / 当期活动横幅 + 登录就绪通知（触发自动静默同步，无需每次手动点！）
     if (url.includes('/user/status') || url.includes('/user/content/index') || url.includes('/mypage/content')) {
       const rank = Number(data?.status?.level || data?.user?.rank || data?.option?.user_status?.level || 0);
       const crystals = data?.status?.stone != null ? Number(data.status.stone) : undefined;
       if (rank || crystals !== undefined) emit({ playerRank: rank || undefined, crystals });
+      if (window.Game && window.Game.userId) emit({ gameSessionReady: true });
       if (data?.data) {
         const evs = parseEventsFromHtml(data.data);
         if (evs.length > 0) { counts.events = evs.length; emit({ liveEvents: evs }); }
@@ -271,10 +273,12 @@
       emit({ sandboxAap: Number(data.aap ?? data.current_aap) });
     }
 
-    // 3. 角色采集（覆盖 npc/list、list/npc_list、rest/list/npc、party/deck、expedition）
-    if (/\/(?:rest\/)?(?:npc\/list|list\/npc|party\/npc|party\/deck|expedition\/)/i.test(url)) {
+    // 3. 角色实时采集（覆盖列表、编队、探索、抽卡结果、突破/强化结果）
+    if (/\/(?:rest\/)?(?:npc\/list|list\/npc|party\/npc|party\/deck|expedition\/|evolution\/npc|enhancement\/npc|gacha\/result)/i.test(url)) {
       const sources = [...extractListArray(data)];
       if (Array.isArray(data?.member_list)) sources.push(...data.member_list);
+      if (Array.isArray(data?.result)) sources.push(...data.result);
+      if (data?.npc && !Array.isArray(data.npc) && data.npc.master) sources.push(data.npc);
       if (data?.deck?.npc && typeof data.deck.npc === 'object') sources.push(...Object.values(data.deck.npc));
       const items = sources.map(x => mapChar(x, '背包')).filter(Boolean);
       if (items.length > 0) { counts.chars = items.length; emit({ capturedChars: items }); }
@@ -284,21 +288,25 @@
       }
     }
 
-    // 4. 背包 + 仓库武器（覆盖 weapon/list、weapon/container_list、container/weapon_list、party/deck）
-    if (/\/(?:rest\/)?(?:weapon\/|list\/weapon|party\/weapon|party\/deck|container\/)/i.test(url)) {
+    // 4. 背包 + 仓库武器实时采集（覆盖列表、仓库、编队、抽卡/领奖/突破结果）
+    if (/\/(?:rest\/)?(?:weapon\/|list\/weapon|party\/weapon|party\/deck|container\/|evolution\/weapon|enhancement\/weapon|gacha\/result|present\/receive)/i.test(url)) {
       const stashMatch = url.match(/(?:container_list|container\/weapon[^/]*|list_container|container\/list\/weapon)\/(\d+)/i);
       const loc = stashMatch ? `仓库${stashMatch[1]}` : (url.includes('container') ? '仓库' : '背包');
       const sources = [...extractListArray(data)];
+      if (Array.isArray(data?.result)) sources.push(...data.result);
+      if (data?.weapon && !Array.isArray(data.weapon) && data.weapon.master) sources.push(data.weapon);
       if (data?.deck?.pc?.weapons && typeof data.deck.pc.weapons === 'object') sources.push(...Object.values(data.deck.pc.weapons));
       const items = sources.map(x => mapWeapon(x, loc)).filter(Boolean);
       if (items.length > 0) { counts.weapons = items.length; emit({ capturedWeapons: items }); }
     }
 
-    // 5. 背包 + 仓库召唤石（覆盖 summon/list、summon/container_list、container/summon_list、party/deck）
-    if (/\/(?:rest\/)?(?:summon\/|list\/summon|party\/summon|party\/deck|container\/)/i.test(url)) {
+    // 5. 背包 + 仓库召唤石实时采集（覆盖列表、仓库、编队、抽卡/领奖/突破结果）
+    if (/\/(?:rest\/)?(?:summon\/|list\/summon|party\/summon|party\/deck|container\/|evolution\/summon|enhancement\/summon|gacha\/result|present\/receive)/i.test(url)) {
       const stashMatch = url.match(/(?:container_list|container\/summon[^/]*|list_container|container\/list\/summon)\/(\d+)/i);
       const loc = stashMatch ? `仓库${stashMatch[1]}` : (url.includes('container') ? '仓库' : '背包');
       const sources = [...extractListArray(data)];
+      if (Array.isArray(data?.result)) sources.push(...data.result);
+      if (data?.summon && !Array.isArray(data.summon) && data.summon.master) sources.push(data.summon);
       if (data?.deck?.pc?.summons && typeof data.deck.pc.summons === 'object') sources.push(...Object.values(data.deck.pc.summons));
       const items = sources.map(x => mapSummon(x, loc)).filter(Boolean);
       if (items.length > 0) { counts.summons = items.length; emit({ capturedSummons: items }); }

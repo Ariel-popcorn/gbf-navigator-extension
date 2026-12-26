@@ -1,4 +1,9 @@
-// GBF 领航员 · Content Script v1.1（完整内置汉化 + 2026补漏 + 原风中文角标 + 情境卡池 + 只读被动采集）
+// GBF 领航员 · Content Script v2.0.0（精简纯净版）
+// 已按用户要求彻底移除自定义图片角标，保留：
+//   1. 页面主世界实时采集与登录静默自动同步（无需每次登录手动注入）
+//   2. 2026 缺漏文本补翻（配合内置 BLHXFY v2.9.5）
+//   3. 情境卡池弹窗（仅进 /#gacha 时弹出）
+//   4. 自动探索突破助手（仅进 /#expedition/party 时弹出）
 (() => {
   if (window.__GBF_NAV_CONTENT_LOADED__) return;
   window.__GBF_NAV_CONTENT_LOADED__ = true;
@@ -7,19 +12,18 @@
   const I18N = window.GBF_I18N_ZH || { gap2026: [], baseUi: [] };
   let settings = {
     translationEnabled: true,
-    imageBadgeMode: 'native_badge',
-    imageBadgePlacement: 'bottom',
+    autoSyncOnLogin: true,
     inGameGachaPopup: true,
     panelOpacity: 0.96
   };
   let liveState = {};
-  let blhxfyDetected = false;
+  let autoSyncTriggeredInSession = false;
   let gachaHost = null;
   let gachaDismissedForHash = '';
   let expHost = null;
   let expDismissedForHash = '';
 
-  // 1. 注入主世界只读监听器（零主动发包、不碰 debugger）
+  // 1. 注入主世界只读监听与实时采集器（每次打开游戏自动生效，绝无需用户手动重注）
   try {
     const s = document.createElement('script');
     s.src = chrome.runtime.getURL('inject_passive.js');
@@ -27,203 +31,59 @@
     (document.head || document.documentElement).appendChild(s);
   } catch {}
 
+  function maybeTriggerAutoSyncOnLogin() {
+    if (autoSyncTriggeredInSession || settings.autoSyncOnLogin === false) return;
+    const inv = liveState.inventory || {};
+    const lastFull = Number(inv.lastFullAutoSyncAt || 0);
+    const hasEmpty = Object.keys(inv.chars || {}).length === 0 || Object.keys(inv.weapons || {}).length === 0 || Object.keys(inv.summons || {}).length === 0;
+    const stale = (Date.now() - lastFull) > 6 * 3600 * 1000;
+    if (hasEmpty || stale) {
+      autoSyncTriggeredInSession = true;
+      setTimeout(() => {
+        window.postMessage({ source: 'GBF_NAV_CMD', cmd: 'RUN_FULL_SYNC' }, '*');
+      }, 2500);
+    }
+  }
+
   window.addEventListener('message', (ev) => {
     if (ev.source !== window || !ev.data || ev.data.source !== 'GBF_NAV_PASSIVE') return;
-    chrome.runtime.sendMessage({ type: 'PASSIVE_OBSERVE', payload: ev.data.payload }).catch(() => {});
+    const p = ev.data.payload || {};
+    if (p.gameSessionReady) {
+      maybeTriggerAutoSyncOnLogin();
+      return;
+    }
+    chrome.runtime.sendMessage({ type: 'PASSIVE_OBSERVE', payload: p }).catch(() => {});
   });
 
-  // 2. 自动检测是否已装外部/内置 BLHXFY 汉化（避免被内容脚本误覆盖）
-  function detectBlhxfy() {
-    const domHit = Boolean(
-      document.querySelector('[id*="blhxfy"], [class*="blhxfy"], script[src*="blhxfy"], script[src*="granblue-fantasy-zh"]') ||
-      document.documentElement.dataset.blhxfy
-    );
-    if (domHit) {
-      blhxfyDetected = true;
-      chrome.runtime.sendMessage({ type: 'PASSIVE_OBSERVE', payload: { blhxfyDetected: true } }).catch(() => {});
-    }
-    return blhxfyDetected;
-  }
-
-  // 3. 注入原风中文角标样式
-  function ensureNativeBadgeStyles() {
-    if (document.getElementById('gbf-nav-badge-style')) return;
-    const style = document.createElement('style');
-    style.id = 'gbf-nav-badge-style';
-    style.textContent = `
-      .gbf-nav-anchor-rel { position: relative !important; }
-      .gbf-nav-native-badge {
-        position: absolute;
-        left: 50%;
-        bottom: 2px;
-        transform: translateX(-50%);
-        z-index: 25;
-        pointer-events: none;
-        white-space: nowrap;
-        padding: 1px 6px;
-        background: linear-gradient(180deg, rgba(24, 16, 16, 0.94) 0%, rgba(11, 8, 10, 0.97) 100%);
-        border: 1px solid #d4af5a;
-        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.92), inset 0 0 0 1px rgba(255, 232, 168, 0.22);
-        color: #fff6df;
-        font-family: 'ZCOOL XiaoWei', 'Songti SC', 'Microsoft YaHei', serif;
-        font-size: 11px;
-        font-weight: 700;
-        letter-spacing: 0.08em;
-        line-height: 1.25;
-        text-shadow: 0 1px 2px #000, 0 0 3px #000;
-      }
-      .gbf-nav-native-badge.pos-center {
-        bottom: auto;
-        top: 50%;
-        transform: translate(-50%, -50%);
-        padding: 2px 8px;
-        font-size: 12.5px;
-        letter-spacing: 0.14em;
-        border-width: 1.5px;
-      }
-      .gbf-nav-native-badge.style-crimson { background: linear-gradient(180deg, rgba(132, 24, 30, 0.96), rgba(58, 10, 14, 0.98)); }
-      .gbf-nav-native-badge.style-royal { background: linear-gradient(180deg, rgba(26, 68, 122, 0.96), rgba(12, 32, 62, 0.98)); }
-      .gbf-nav-native-badge.style-teal { background: linear-gradient(180deg, rgba(24, 84, 108, 0.96), rgba(11, 40, 54, 0.98)); }
-      .gbf-nav-native-badge.style-gold { background: linear-gradient(180deg, rgba(128, 86, 20, 0.96), rgba(58, 36, 8, 0.98)); }
-      .gbf-nav-native-badge.style-purple { background: linear-gradient(180deg, rgba(84, 38, 112, 0.96), rgba(38, 16, 54, 0.98)); }
-      .gbf-nav-native-badge.style-emerald { background: linear-gradient(180deg, rgba(28, 92, 62, 0.96), rgba(12, 42, 28, 0.98)); }
-      .gbf-nav-local-img {
-        position: absolute;
-        inset: 0;
-        width: 100%;
-        height: 100%;
-        object-fit: contain;
-        z-index: 25;
-        pointer-events: none;
-      }
-    `;
-    (document.head || document.documentElement).appendChild(style);
-  }
-
-  function clearImageOverlays() {
-    document.querySelectorAll('.gbf-nav-native-badge, .gbf-nav-local-img').forEach(el => el.remove());
-    document.querySelectorAll('.gbf-nav-has-badge').forEach(el => el.classList.remove('gbf-nav-has-badge'));
-  }
-
-  function mountBadge(el, zh, styleName, svgPath) {
-    if (!el) return false;
-    const host = (String(el.className || '').includes('txt-global-') && el.parentElement) ? el.parentElement : el;
-    if (host.classList.contains('gbf-nav-has-badge') || host.closest('.gbf-nav-has-badge') || host.querySelector('.gbf-nav-native-badge, .gbf-nav-local-img')) return false;
-    if (host.closest('.prt-special-banner, .prt-campaign-banners, .cnt-campaign-banner')) return false;
-    const rect = host.getBoundingClientRect();
-    if (rect.width < 20 || rect.height < 12) return false;
-
-    host.classList.add('gbf-nav-anchor-rel', 'gbf-nav-has-badge');
-    if (settings.imageBadgeMode === 'local_replace' && svgPath) {
-      const img = document.createElement('img');
-      img.className = 'gbf-nav-local-img';
-      img.src = chrome.runtime.getURL(svgPath);
-      img.alt = zh;
-      host.appendChild(img);
-    } else {
-      const badge = document.createElement('span');
-      const posClass = settings.imageBadgePlacement === 'center' ? 'pos-center' : '';
-      badge.className = `gbf-nav-native-badge style-${styleName || 'gold'} ${posClass}`;
-      badge.textContent = zh;
-      host.appendChild(badge);
-    }
-    return true;
-  }
-
-  // 4. 高频常驻按钮原风中文角标 / 本地替图（增量挂载，绝不清空重绘导致闪烁或死循环！）
-  function applyImageBadges(forceRebuild = false) {
-    if (forceRebuild) clearImageOverlays();
-    if (!settings.imageBadgeMode || settings.imageBadgeMode === 'off') {
-      clearImageOverlays();
-      return 0;
-    }
-    ensureNativeBadgeStyles();
-
-    const anchors = CAT.uiImageAnchors || [];
-    const candidates = Array.from(document.querySelectorAll(
-      '[data-href], .prt-global-party, .prt-global-enhancement, .prt-global-coopraid, .prt-global-gacha, .prt-global-quest, .btn-global-party, .btn-global-enhancement, .btn-global-coopraid, .btn-global-gacha, .btn-global-quest, .btn-sub-main-trialbattle, .btn-sub-main-sidestory, .btn-sub-main-arcarum, .btn-global-sub-3, .btn-global-sub-4, .btn-global-setting, .btn-global-help, [class*="txt-global-"], .btn-footer-party, .btn-footer-quest, .btn-footer-gacha, .btn-banner, .btn-banner-s, .btn-link-banner, .btn-thumbnail, .btn-quest, .btn-party, .btn-list, .btn-enhance, .btn-gacha, .btn-shop, .btn-treasure-shop, .btn-archaic, .btn-arcarum-banner, .btn-coin-shop, .btn-stone-shop, .btn-present, .btn-link-guild'
-    ));
-
-    for (const el of candidates) {
-      if (el.classList.contains('gbf-nav-has-badge') || el.closest('.gbf-nav-has-badge')) continue;
-      const href = (el.getAttribute('data-href') || '').replace(/^#\/?/, '');
-      const cls = String(el.className || '');
-      const childImg = el.querySelector('img[src]');
-      const imgSrc = childImg ? (childImg.getAttribute('src') || '') : '';
-      const bgImg = !imgSrc ? (getComputedStyle(el).backgroundImage || '') : '';
-      const signal = `${href} ${cls} ${imgSrc} ${bgImg}`;
-
-      for (const rule of anchors) {
-        const hitHref = rule.hrefMatch && href && rule.hrefMatch.test(href);
-        const hitSignal = rule.match && rule.match.test(signal);
-        let hitSel = false;
-        if (rule.selector) {
-          try { hitSel = el.matches(rule.selector); } catch {}
-        }
-        if (hitHref || hitSel || hitSignal) {
-          mountBadge(el, rule.zh, rule.style, rule.svg);
-          break;
-        }
-      }
-    }
-
-    // 商店「素材兑换」4 个底/顶部胶囊标签
-    if (/^#?shop\/exchange\/list/i.test(location.hash || '')) {
-      const tabs = document.querySelectorAll('.prt-tab-button-wrapper .btn-tab-button, .btn-tab-button');
-      const labels = CAT.shopExchangeTabs || [];
-      tabs.forEach((tabEl, i) => {
-        if (labels[i]) mountBadge(tabEl, labels[i], 'teal', null);
-      });
-    }
-
-    return document.querySelectorAll('.gbf-nav-native-badge, .gbf-nav-local-img').length;
-  }
-
-  // 5. 静态 SSR 界面补翻 + 2025-2026 缺漏补翻（始终补全 BLHXFY 不翻译的静态菜单提示与 2026 新词）
-  const STATIC_MENU_DICT = [
-    ['バトルなどの動作が重い時は、設定変更により改善される場合があります。', '战斗等画面卡顿时，可通过修改「设置」改善流畅度。'],
-    ['イベント情報', '活动情报']
-  ];
+  // 2. 2025-2026 缺漏新词文本补翻（轻量非侵入，绝不破坏 BLHXFY）
   function applyTextTranslation(root = document.body) {
     if (!settings.translationEnabled || !root) return 0;
-    const dict = [...STATIC_MENU_DICT, ...I18N.gap2026, ...I18N.baseUi];
+    const dict = I18N.gap2026 || [];
     if (!dict.length) return 0;
 
     let hitCount = 0;
-    const walkRoot = (container) => {
-      if (!container) return;
-      const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, null);
-      let node;
-      while ((node = walker.nextNode())) {
-        const parent = node.parentElement;
-        if (!parent || /^(SCRIPT|STYLE|TEXTAREA|INPUT)$/.test(parent.tagName)) continue;
-        if (parent.closest('#gbf-nav-gacha-host, #gbf-nav-exp-host, .gbf-nav-native-badge')) continue;
-        const orig = node.nodeValue;
-        if (!orig || orig.trim().length < 2) continue;
-        if (!/[\u3040-\u30ff\u4e00-\u9faf]|FP|AP|BP|SKIP/i.test(orig)) continue;
-        let next = orig;
-        for (const [jp, zh] of dict) {
-          if (next.includes(jp)) next = next.split(jp).join(zh);
-        }
-        if (next !== orig) {
-          node.nodeValue = next;
-          hitCount++;
-        }
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
+    let node;
+    while ((node = walker.nextNode())) {
+      const parent = node.parentElement;
+      if (!parent || /^(SCRIPT|STYLE|TEXTAREA|INPUT)$/.test(parent.tagName)) continue;
+      if (parent.closest('#gbf-nav-gacha-host, #gbf-nav-exp-host')) continue;
+      const orig = node.nodeValue;
+      if (!orig || orig.trim().length < 2) continue;
+      if (!/[\u3040-\u30ff\u4e00-\u9faf]/.test(orig)) continue;
+      let next = orig;
+      for (const [jp, zh] of dict) {
+        if (next.includes(jp)) next = next.split(jp).join(zh);
       }
-      // 递归扫描游戏内可能存在的开放 ShadowRoot
-      if (container.querySelectorAll) {
-        container.querySelectorAll('*').forEach(el => {
-          if (el.shadowRoot && el.id !== 'gbf-nav-gacha-host' && el.id !== 'gbf-nav-exp-host') {
-            walkRoot(el.shadowRoot);
-          }
-        });
+      if (next !== orig) {
+        node.nodeValue = next;
+        hitCount++;
       }
-    };
-    walkRoot(root);
+    }
     return hitCount;
   }
 
-  // 6. 情境卡池弹窗（仅进入 /#gacha 时滑出）
+  // 3. 情境卡池弹窗（仅进入 /#gacha 时滑出）
   function removeGachaPopup() {
     if (gachaHost) { gachaHost.remove(); gachaHost = null; }
   }
@@ -294,16 +154,13 @@
     document.body.appendChild(gachaHost);
   }
 
-  // 7. 自动探索部队编成助手（仅当进入 #expedition/party 时自动出现，离开自动收起！）
-  //    ① 自动识别当前 4 名探索角色是否卡等级上限（如 Lv70/70、Lv60/60、Lv50/50、Lv30/30），提供一键直达突破上限页！
-  //    ② 从你真实仓库里按优先级推荐最该上场吃经验的未满级角色（优先高稀有 SSR / 高分角色 / 未卡上限）！
+  // 4. 自动探索部队编成助手（仅进 #expedition/party 时自动出现）
   function removeExpeditionOverlay() {
     if (expHost) { expHost.remove(); expHost = null; }
   }
 
   function isLikelyCapped(level, rarity, maxLevel) {
     if (maxLevel && level >= maxLevel) return true;
-    // GBF 标准突破卡点：SSR 40/50/60/70/80/90/100，SR 30/40/50/60/70，R 20/30/40/50
     const caps = rarity === 4 ? [40, 50, 60, 70, 80, 90] : rarity === 3 ? [30, 40, 50, 60] : [20, 30, 40, 50];
     return caps.includes(Number(level));
   }
@@ -331,16 +188,9 @@
       const maxedAll = maxLevel > 0 && level >= maxLevel && uncap >= maxUncap;
       const needUncap = !maxedAll && isLikelyCapped(level, rarity, maxLevel);
       results.push({
-        slot: idx + 1,
-        masterId,
-        userNpcId,
+        slot: idx + 1, masterId, userNpcId,
         name: cached.name || (masterId ? `角色 ${masterId}` : `第 ${idx + 1} 位`),
-        level,
-        maxLevel,
-        rarity,
-        imgSrc: imgSrc || (masterId ? `https://prd-game-a-granbluefantasy.akamaized.net/assets/img/sp/assets/npc/s/${masterId}_01.jpg` : ''),
-        needUncap,
-        maxedAll
+        level, maxLevel, rarity, needUncap, maxedAll
       });
     });
 
@@ -349,16 +199,8 @@
         const maxedAll = c.maxLevel > 0 && c.level >= c.maxLevel && c.uncap >= c.maxUncap;
         const needUncap = !maxedAll && isLikelyCapped(c.level, c.rarity, c.maxLevel);
         results.push({
-          slot: idx + 1,
-          masterId: c.id,
-          userNpcId: c.userNpcId || '',
-          name: c.name || c.id,
-          level: c.level,
-          maxLevel: c.maxLevel,
-          rarity: c.rarity,
-          imgSrc: `https://prd-game-a-granbluefantasy.akamaized.net/assets/img/sp/assets/npc/s/${c.id}_01.jpg`,
-          needUncap,
-          maxedAll
+          slot: idx + 1, masterId: c.id, userNpcId: c.userNpcId || '',
+          name: c.name || c.id, level: c.level, maxLevel: c.maxLevel, rarity: c.rarity, needUncap, maxedAll
         });
       });
     }
@@ -375,13 +217,8 @@
 
     const currentParty = readLiveExpeditionDom();
     const allOwned = Object.values(liveState.inventory?.chars || {});
-    // 从真实仓库筛选「未满级且没卡上限」的角色推荐上场吃经验（优先 SSR → 低级优先）
     const recCandidates = allOwned
-      .filter(c => {
-        const lv = Number(c.level || 1);
-        const cap = Number(c.maxLevel || (c.rarity === 4 ? 80 : 60));
-        return lv < cap;
-      })
+      .filter(c => Number(c.level || 1) < Number(c.maxLevel || (c.rarity === 4 ? 80 : 60)))
       .sort((a, b) => (b.rarity || 0) - (a.rarity || 0) || (a.level || 0) - (b.level || 0))
       .slice(0, 4);
 
@@ -430,19 +267,12 @@
             </div>
           `;
         }).join('')
-      : `<div class="hint">尚未录入角色仓库：点 <button class="btn-mini" data-jump="list">去录角色 /#list↗</button> 加载一次后，这里会自动推荐最该吃经验的 SSR！</div>`;
+      : `<div class="hint">尚未录入角色仓库：打开一次 <button class="btn-mini" data-jump="list">/#list↗</button> 即可自动推荐！</div>`;
 
     shadow.innerHTML = `
       <style>
         * { box-sizing: border-box; border-radius: 0; }
-        .wrap {
-          background: rgba(14, 19, 29, 0.96);
-          border: 1px solid #c8a252;
-          box-shadow: 0 8px 24px rgba(0,0,0,0.88);
-          color: #faf5f2;
-          font-family: 'Google Sans Flex','Sarasa UI SC','Microsoft YaHei UI',sans-serif;
-          font-size: 11px;
-        }
+        .wrap { background: rgba(14, 19, 29, 0.96); border: 1px solid #c8a252; box-shadow: 0 8px 24px rgba(0,0,0,0.88); color: #faf5f2; font-family: 'Google Sans Flex','Sarasa UI SC','Microsoft YaHei UI',sans-serif; font-size: 11px; }
         .head { display:flex; justify-content:space-between; align-items:center; padding:6px 9px; background:#1a2b42; border-bottom:1px solid #c8a252; color:#e5c372; font-weight:700; }
         .body { padding:7px 9px; display:flex; flex-direction:column; gap:6px; max-height:240px; overflow-y:auto; }
         .sec { font-size:10px; color:#e5c372; border-bottom:1px dashed rgba(200,162,82,0.35); padding-bottom:2px; font-weight:600; }
@@ -475,14 +305,9 @@
       </div>
     `;
 
-    shadow.getElementById('expCloseBtn').addEventListener('click', () => {
-      expDismissedForHash = hash;
-      removeExpeditionOverlay();
-    });
+    shadow.getElementById('expCloseBtn').addEventListener('click', () => { expDismissedForHash = hash; removeExpeditionOverlay(); });
     shadow.querySelectorAll('[data-jump]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        location.hash = '#' + btn.getAttribute('data-jump');
-      });
+      btn.addEventListener('click', () => { location.hash = '#' + btn.getAttribute('data-jump'); });
     });
   }
 
@@ -524,8 +349,7 @@
       [/revival|復刻/i, '复刻剧情活动'],
       [/treasureraid/i, '当期剧情战货活动'],
       [/solotreasure|exo/i, '神灭/讨灭刷取活动'],
-      [/mission|skyscope/i, '当期限定任务活动'],
-      [/campaign|半額|ルーレット/i, '当期减半 / 庆典活动']
+      [/mission|skyscope/i, '当期限定任务活动']
     ];
     for (const [rx, zh] of map) if (rx.test(`${href} ${clean}`)) return zh;
     return `${kind}（游戏内进行中）`;
@@ -554,25 +378,17 @@
     return found;
   }
 
-  let isApplyingBadges = false;
-  function scheduleScan(forceRebuild = false) {
-    if (isApplyingBadges) return;
+  function scheduleScan() {
     if (scanTimer) clearTimeout(scanTimer);
     scanTimer = setTimeout(() => {
-      isApplyingBadges = true;
-      try {
-        const textTranslatedCount = applyTextTranslation(document.body);
-        const badgeAppliedCount = applyImageBadges(forceRebuild);
-        renderGachaContextPopup();
-        renderExpeditionOverlay();
-        const domEvents = detectDomEvents();
-        const payload = { badgeAppliedCount, textTranslatedCount, contentUrl: location.href };
-        if (domEvents.length > 0) payload.liveEvents = domEvents;
-        chrome.runtime.sendMessage({ type: 'PASSIVE_OBSERVE', payload }).catch(() => {});
-      } finally {
-        isApplyingBadges = false;
-      }
-    }, 220);
+      const textTranslatedCount = applyTextTranslation(document.body);
+      renderGachaContextPopup();
+      renderExpeditionOverlay();
+      const domEvents = detectDomEvents();
+      const payload = { textTranslatedCount, contentUrl: location.href };
+      if (domEvents.length > 0) payload.liveEvents = domEvents;
+      chrome.runtime.sendMessage({ type: 'PASSIVE_OBSERVE', payload }).catch(() => {});
+    }, 240);
   }
 
   function init() {
@@ -581,7 +397,6 @@
         settings = { ...settings, ...(res.settings || {}) };
         liveState = res.state || {};
       }
-      detectBlhxfy();
       scheduleScan();
     });
 
@@ -592,13 +407,7 @@
     });
 
     const obs = new MutationObserver(() => scheduleScan());
-    obs.observe(document.body || document.documentElement, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ['class', 'style']
-    });
-    document.addEventListener('click', () => setTimeout(scheduleScan, 180), true);
+    obs.observe(document.body || document.documentElement, { childList: true, subtree: true });
 
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== 'local') return;
@@ -616,9 +425,9 @@
       if (msg.type === 'SETTINGS_UPDATED' && msg.settings) {
         settings = { ...settings, ...msg.settings };
         removeGachaPopup();
-        scheduleScan(true);
+        scheduleScan();
       }
-      if (msg.type === 'FORCE_RESCAN') scheduleScan(true);
+      if (msg.type === 'FORCE_RESCAN') scheduleScan();
       if (msg.type === 'RUN_FULL_SYNC') {
         window.postMessage({ source: 'GBF_NAV_CMD', cmd: 'RUN_FULL_SYNC' }, '*');
       }
