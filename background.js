@@ -1,7 +1,7 @@
-// GBF 领航员 · Background Service Worker (MV3 v1.1)
-// 1. 删掉中间启动小弹窗：点浏览器顶栏 🧩 图标直接打开/切换主面板！
-// 2. 支持主面板一键缩小成「2 行超紧凑迷你窗」(296×86) 与一键还原大面板 (424×760)！
-// 3. 绝不抢占 chrome.debugger（与 Tarou v4.0.9 零冲突），绝不主动发包！
+// GBF 领航员 · Background Service Worker (MV3 v1.3.0)
+// 1. 删掉一切假水滴/假活动数据：未同步前诚实显示未同步，支持一键自动读取真实仓库/背包/FFJ·JGJ·黑钢/水滴/当期活动！
+// 2. 修复 2 行迷你窗精确高度（按客户端真实标题栏边框差值计算，绝不裁切！）
+// 3. 严守安全红线：绝不抢占 chrome.debugger，与 Tarou v4.0.9 零冲突！
 
 const DEFAULT_SETTINGS = {
   panelVisible: false,
@@ -9,12 +9,24 @@ const DEFAULT_SETTINGS = {
   panelOpacity: 0.96,
   inGameGachaPopup: true,
   translationEnabled: true,
-  imageBadgeMode: 'native_badge', // 'native_badge' | 'local_replace' | 'off'
-  imageBadgePlacement: 'bottom',  // 'bottom' | 'center'
+  imageBadgeMode: 'native_badge',
+  imageBadgePlacement: 'bottom',
   selectedElements: [],
   activeGoalId: 'haaselia_flb',
   guideSiteUrl: 'https://ariel-popcorn.github.io/-gbf--guide-2026/'
 };
+
+// 稀有道具 & 常用素材匹配（同时支持 ID 与日文原名，绝不漏算！）
+const RARE_RULES = [
+  { key: 'ffj', label: 'FFJ（绯绯金）', ids: ['20004'], rx: /ヒヒイロカネ/ },
+  { key: 'jgj', label: 'JGJ（金刚晶）', ids: ['20005'], rx: /金剛晶/ },
+  { key: 'dama', label: '黑钢', ids: ['20003'], rx: /ダマスカス鋼/ },
+  { key: 'evolite', label: '玉髓', ids: ['25034', '20012'], rx: /セフィラ玉髄/ },
+  { key: 'lapis', label: '青纸', ids: ['20014', '20013'], rx: /碧麗の証|青紙/ },
+  { key: 'sand', label: '沙漏', ids: ['215'], rx: /刻の流砂/ },
+  { key: 'gold_moon', label: '金月', ids: ['30033'], rx: /ゴールドムーン/ },
+  { key: 'dama_crystal', label: '黑钢碎', ids: ['203'], rx: /ダマスカス骸晶/ }
+];
 
 const MATERIAL_ID_MAP = {
   '25027': 'moon_idean',
@@ -33,29 +45,50 @@ const DEFAULT_LIVE_STATE = {
   lastResetDateJst: '',
   lastObservedAt: null,
   hasLiveGameData: false,
-  playerRank: 186,
-  crystals: 48200,
-  sparkDraws: 246,
+  playerRank: 0,
+  crystals: 0,
+  journeyDropPoints: 0,
+  sparkDraws: 0,
   blhxfyDetected: false,
   tarouCoexistOk: true,
   lastBadgeAppliedCount: 0,
   lastTextTranslatedCount: 0,
   unclaimedRaidCount: 0,
+  // 彻底移除虚假 12:38 倒计时！未同步前诚实显示未同步
   waterDrop: {
-    active: true,
-    buffs: '掉宝Lv4 · RP+100% · EXP+100%',
-    expiresAt: Date.now() + 12 * 60 * 1000 + 38 * 1000
+    synced: false,
+    active: false,
+    buffs: '尚未读取水滴状态（点上方一键同步或打开水滴页）',
+    expiresAt: 0
   },
-  sandboxAap: 92,
+  // 彻底移除写死的假活动！实时从游戏主页/任务页横幅抓取真实进行中的刷取活动 & 任务活动
+  liveEvents: [],
+  // 稀有资源实盘（FFJ / JGJ / 黑钢 / 玉髓 / 青纸 / 沙漏 / 金月 / 黑钢碎，自动读取！）
+  rareStock: {
+    synced: false,
+    ffj: null,
+    jgj: null,
+    dama: null,
+    evolite: null,
+    lapis: null,
+    sand: null,
+    gold_moon: null,
+    dama_crystal: null
+  },
+  syncProgress: {
+    running: false,
+    step: '',
+    pct: 0
+  },
+  sandboxAap: 0,
   sandboxAapMax: 100,
   tasks: {
     coop_daily: { done: false, period: 'daily', kind: 'todo', label: '每日 · 共斗每日任务', reward: '+50 石', route: 'coopraid' },
-    event_daily: { done: true, period: 'daily', kind: 'todo', label: '每日 · 当期活动 5 次救援', reward: '+50 石', route: 'quest/assist' },
+    event_daily: { done: false, period: 'daily', kind: 'todo', label: '每日 · 当期活动 5 次救援', reward: '+50 石', route: 'quest/assist' },
     skyscope_weekly: { done: false, period: 'weekly', kind: 'todo', label: '每周 · Skyscope 周常 15 项', reward: '+100 石', route: 'mission' },
     sandbox_monthly: { done: false, period: 'monthly', kind: 'todo', label: '每月 · 沙盒月替 + 月常任务', reward: '素材+石', route: 'replicard' },
-    sandbox_aap: { done: false, period: 'daily', kind: 'todo', label: '沙盒防溢出 · AAP / 探险队', reward: '92/100', route: 'arcarum2' }
+    sandbox_aap: { done: false, period: 'daily', kind: 'todo', label: '沙盒防溢出 · AAP / 探险队', reward: '去查看', route: 'arcarum2' }
   },
-  // 每日副本自发追踪（独立于「未确认副本」，支持用户自定义添加/删除，每日 04:00 自动归零）
   dailyRaids: [
     { id: 'raid_pbhl', name: '大巴 / 超巴猎金自发', done: 0, target: 1, route: 'quest/assist' },
     { id: 'raid_sixdragons', name: '六龙自发', done: 0, target: 6, route: 'quest/multi/0' },
@@ -63,8 +96,8 @@ const DEFAULT_LIVE_STATE = {
   ],
   inventory: {
     chars: {},
-    weapons: {},
-    summons: {},
+    weapons: {},   // key: uid (支持同一武器在背包与不同仓库分别统计!)
+    summons: {},   // key: uid
     materials: {},
     expeditionParty: [],
     lastCharSyncAt: null,
@@ -73,19 +106,7 @@ const DEFAULT_LIVE_STATE = {
     lastMaterialSyncAt: null
   },
   ownedCharIds: [],
-  materialInventory: {
-    moon_idean: 32,
-    aquamarine_luster: 45,
-    water_quartz: 320,
-    veritas_page: 4,
-    wamdus_scale: 180,
-    evolite: 1,
-    sun_idean: 18,
-    flame_luster: 30,
-    fire_quartz: 260,
-    gold_brick: 3,
-    lapis_merit: 1
-  },
+  materialInventory: {},
   gachaContext: {
     inGachaPage: false,
     rate: '6% FLASH / 复刻池',
@@ -93,7 +114,7 @@ const DEFAULT_LIVE_STATE = {
     upCharIds: ['3040425000', '3040518000']
   },
   cloudSync: {
-    lastSyncedAt: '2026-12-26 20:05',
+    lastSyncedAt: '2026-12-26',
     status: 'ok',
     source: '本地 2026-12 快照 + GitHub 攻略站联动'
   }
@@ -110,16 +131,20 @@ async function ensureInitialized() {
   const res = await chrome.storage.local.get(['gbfNavSettings', 'gbfNavState']);
   const settings = { ...DEFAULT_SETTINGS, ...(res.gbfNavSettings || {}) };
   let state = { ...DEFAULT_LIVE_STATE, ...(res.gbfNavState || {}) };
-  // 补齐新字段 period / kind，兼容旧缓存
+
   const mergedTasks = {};
   for (const [k, def] of Object.entries(DEFAULT_LIVE_STATE.tasks)) {
     mergedTasks[k] = { ...def, ...(state.tasks?.[k] || {}), period: def.period, kind: def.kind, route: def.route };
   }
   state.tasks = mergedTasks;
-  if (!Array.isArray(state.dailyRaids)) {
-    state.dailyRaids = structuredClone(DEFAULT_LIVE_STATE.dailyRaids);
+  if (!Array.isArray(state.dailyRaids)) state.dailyRaids = structuredClone(DEFAULT_LIVE_STATE.dailyRaids);
+  if (!Array.isArray(state.liveEvents)) state.liveEvents = [];
+  state.rareStock = { ...DEFAULT_LIVE_STATE.rareStock, ...(state.rareStock || {}) };
+  state.waterDrop = { ...DEFAULT_LIVE_STATE.waterDrop, ...(state.waterDrop || {}) };
+  // 清除旧版本留下的虚假 12:38 水滴缓存
+  if (!state.waterDrop.synced && state.waterDrop.buffs && state.waterDrop.buffs.includes('掉宝Lv4')) {
+    state.waterDrop = structuredClone(DEFAULT_LIVE_STATE.waterDrop);
   }
-  state.materialInventory = { ...DEFAULT_LIVE_STATE.materialInventory, ...(state.materialInventory || {}) };
   state.inventory = {
     ...DEFAULT_LIVE_STATE.inventory,
     ...(state.inventory || {}),
@@ -161,8 +186,8 @@ async function openOrFocusPanel() {
   const win = await chrome.windows.create({
     url: chrome.runtime.getURL('panel/panel.html'),
     type: 'popup',
-    width: isMini ? 296 : 428,
-    height: isMini ? 92 : 760,
+    width: isMini ? 326 : 432,
+    height: isMini ? 114 : 760,
     focused: true
   });
   panelWindowId = win.id;
@@ -170,12 +195,17 @@ async function openOrFocusPanel() {
   return panelWindowId;
 }
 
-async function setMiniMode(mini, targetWindowId) {
+async function setMiniMode(mini, targetWindowId, chromeW = 16, chromeH = 38) {
   const winId = targetWindowId || panelWindowId;
   const settings = await updateSettings({ miniMode: Boolean(mini) });
   if (winId) {
+    const safeW = Math.max(8, Math.min(40, Number(chromeW) || 16));
+    const safeH = Math.max(24, Math.min(70, Number(chromeH) || 38));
     try {
-      await chrome.windows.update(winId, mini ? { width: 296, height: 92 } : { width: 428, height: 760 });
+      await chrome.windows.update(
+        winId,
+        mini ? { width: 310 + safeW, height: 74 + safeH } : { width: 416 + safeW, height: 720 + safeH }
+      );
     } catch {}
   }
   return settings;
@@ -233,9 +263,14 @@ async function broadcastToGameTabs(message) {
   const tabs = await chrome.tabs.query({
     url: ['*://*.granbluefantasy.jp/*', '*://gbf.game.mbga.jp/*', '*://steam.granbluefantasy.com/*']
   });
+  let sent = 0;
   for (const tab of tabs) {
-    if (tab.id) chrome.tabs.sendMessage(tab.id, message).catch(() => {});
+    if (tab.id) {
+      chrome.tabs.sendMessage(tab.id, message).catch(() => {});
+      sent++;
+    }
   }
+  return sent;
 }
 
 async function navigateGameTab(hashRoute) {
@@ -250,35 +285,7 @@ async function navigateGameTab(hashRoute) {
   return { ok: false, reason: '未检测到打开的 GBF 游戏窗口' };
 }
 
-async function syncCloudGuide() {
-  const { settings } = await ensureInitialized();
-  try {
-    const resp = await fetch(`${settings.guideSiteUrl.replace(/\/$/, '')}/ratings.js`, { cache: 'no-store' });
-    const ok = resp.ok;
-    const nowStr = new Date().toLocaleString('zh-CN', { hour12: false }).slice(0, 16);
-    await updateLiveState(s => {
-      s.cloudSync = {
-        lastSyncedAt: nowStr,
-        status: ok ? 'ok' : 'offline',
-        source: ok ? '已校验 GitHub 攻略站最新快照' : '离线模式（使用本地 2026-12 快照）'
-      };
-      return s;
-    });
-    return { ok, syncedAt: nowStr };
-  } catch {
-    const nowStr = new Date().toLocaleString('zh-CN', { hour12: false }).slice(0, 16);
-    await updateLiveState(s => {
-      s.cloudSync = { lastSyncedAt: nowStr, status: 'offline', source: '离线模式（使用本地 2026-12 快照）' };
-      return s;
-    });
-    return { ok: false, syncedAt: nowStr };
-  }
-}
-
-// 点顶栏 🧩 里的 GBF 领航员 → 直接打开/关闭主面板（彻底删除中间小弹窗！）
-chrome.action.onClicked.addListener(() => {
-  togglePanel();
-});
+chrome.action.onClicked.addListener(() => { togglePanel(); });
 
 chrome.windows.onRemoved.addListener((winId) => {
   if (winId === panelWindowId) {
@@ -319,7 +326,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       return;
     }
     if (msg.type === 'SET_MINI_MODE') {
-      const settings = await setMiniMode(msg.mini, sender?.tab?.windowId);
+      const settings = await setMiniMode(msg.mini, sender?.tab?.windowId, msg.chromeW, msg.chromeH);
       sendResponse({ ok: true, settings });
       return;
     }
@@ -333,6 +340,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       sendResponse({ ok: true, panelVisible: true });
       return;
     }
+    if (msg.type === 'RUN_FULL_SYNC') {
+      const count = await broadcastToGameTabs({ type: 'RUN_FULL_SYNC' });
+      sendResponse({ ok: count > 0, reason: count > 0 ? '' : '未检测到打开的 GBF 游戏页面，请先打开游戏并刷新一次' });
+      return;
+    }
     if (msg.type === 'TOGGLE_TASK') {
       const state = await updateLiveState(s => {
         if (s.tasks[msg.taskId]) s.tasks[msg.taskId].done = !s.tasks[msg.taskId].done;
@@ -343,13 +355,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
     if (msg.type === 'UPDATE_DAILY_RAID') {
       const state = await updateLiveState(s => {
-        const list = Array.isArray(s.dailyRaids) ? s.dailyRaids : [];
-        const item = list.find(r => r.id === msg.raidId);
-        if (item) {
-          const delta = Number(msg.delta || 0);
-          item.done = Math.max(0, Math.min(item.target, (item.done || 0) + delta));
-        }
-        s.dailyRaids = list;
+        const item = (s.dailyRaids || []).find(r => r.id === msg.raidId);
+        if (item) item.done = Math.max(0, Math.min(item.target, (item.done || 0) + Number(msg.delta || 0)));
         return s;
       });
       sendResponse({ ok: true, state });
@@ -360,9 +367,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         const name = String(msg.name || '').trim();
         const target = Math.max(1, Math.min(99, Number(msg.target || 1)));
         const route = String(msg.route || 'quest/assist').trim().replace(/^#\/?/, '') || 'quest/assist';
-        if (name) {
-          s.dailyRaids = [...(s.dailyRaids || []), { id: 'raid_' + Date.now(), name, done: 0, target, route }];
-        }
+        if (name) s.dailyRaids = [...(s.dailyRaids || []), { id: 'raid_' + Date.now(), name, done: 0, target, route }];
         return s;
       });
       sendResponse({ ok: true, state });
@@ -381,7 +386,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         const id = String(msg.charId || '');
         if (!id) return s;
         if (s.inventory.chars[id]) delete s.inventory.chars[id];
-        else s.inventory.chars[id] = { id, name: msg.name || id, el: msg.el || '', rarity: 4, level: 80, uncap: 4, manual: true };
+        else s.inventory.chars[id] = { id, name: msg.name || id, el: msg.el || '', rarity: 4, level: 80, uncap: 4, manual: true, loc: '手动标记' };
         s.ownedCharIds = Object.keys(s.inventory.chars);
         return s;
       });
@@ -398,19 +403,17 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       sendResponse({ ok: true });
       return;
     }
-    if (msg.type === 'SYNC_CLOUD') {
-      const res = await syncCloudGuide();
-      sendResponse(res);
-      return;
-    }
     if (msg.type === 'PASSIVE_OBSERVE') {
       const p = msg.payload || {};
       const state = await updateLiveState(s => {
         if (typeof p.blhxfyDetected === 'boolean') s.blhxfyDetected = p.blhxfyDetected;
         if (typeof p.badgeAppliedCount === 'number') s.lastBadgeAppliedCount = p.badgeAppliedCount;
         if (typeof p.textTranslatedCount === 'number') s.lastTextTranslatedCount = p.textTranslatedCount;
+        if (p.syncProgress) s.syncProgress = p.syncProgress;
         if (typeof p.playerRank === 'number' && p.playerRank > 0) { s.playerRank = p.playerRank; s.hasLiveGameData = true; }
         if (typeof p.crystals === 'number') { s.crystals = p.crystals; s.sparkDraws = Math.floor(p.crystals / 300); s.hasLiveGameData = true; }
+        if (typeof p.journeyDropPoints === 'number') { s.journeyDropPoints = p.journeyDropPoints; s.hasLiveGameData = true; }
+        if (typeof p.unclaimedRaidCount === 'number') { s.unclaimedRaidCount = Math.max(0, p.unclaimedRaidCount); s.hasLiveGameData = true; }
         if (typeof p.sandboxAap === 'number') {
           s.sandboxAap = p.sandboxAap;
           s.hasLiveGameData = true;
@@ -419,16 +422,18 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             s.tasks.sandbox_aap.done = p.sandboxAap < 85;
           }
         }
-        if (typeof p.unclaimedRaidCount === 'number') {
-          s.unclaimedRaidCount = Math.max(0, p.unclaimedRaidCount);
-          s.hasLiveGameData = true;
-        }
         if (typeof p.proRemainCount === 'number') {
           s.hasLiveGameData = true;
           const pro = (s.dailyRaids || []).find(r => r.id === 'raid_pro');
           if (pro) pro.done = p.proRemainCount === 0 ? pro.target : 0;
         }
-        if (p.waterDrop) { s.waterDrop = { ...s.waterDrop, ...p.waterDrop }; s.hasLiveGameData = true; }
+        if (p.waterDrop) { s.waterDrop = { ...s.waterDrop, ...p.waterDrop, synced: true }; s.hasLiveGameData = true; }
+        if (Array.isArray(p.liveEvents) && p.liveEvents.length > 0) {
+          s.hasLiveGameData = true;
+          const byRoute = new Map((s.liveEvents || []).map(e => [e.route, e]));
+          for (const ev of p.liveEvents) byRoute.set(ev.route, ev);
+          s.liveEvents = Array.from(byRoute.values()).slice(0, 10);
+        }
         if (p.coopCompleted === true && s.tasks.coop_daily) { s.tasks.coop_daily.done = true; s.hasLiveGameData = true; }
         if (p.gachaContext) s.gachaContext = { ...s.gachaContext, ...p.gachaContext };
 
@@ -436,12 +441,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           s.hasLiveGameData = true;
           for (const c of p.capturedChars) {
             const prev = s.inventory.chars[c.id] || {};
-            s.inventory.chars[c.id] = {
-              ...prev,
-              ...c,
-              userNpcId: c.userNpcId || prev.userNpcId || '',
-              live: true
-            };
+            s.inventory.chars[c.id] = { ...prev, ...c, userNpcId: c.userNpcId || prev.userNpcId || '', live: true };
           }
           s.ownedCharIds = Object.keys(s.inventory.chars);
           s.inventory.lastCharSyncAt = Date.now();
@@ -452,20 +452,32 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         }
         if (Array.isArray(p.capturedWeapons) && p.capturedWeapons.length > 0) {
           s.hasLiveGameData = true;
-          for (const w of p.capturedWeapons) s.inventory.weapons[w.id] = { ...w, count: 1, live: true };
+          for (const w of p.capturedWeapons) {
+            const key = w.uid || `${w.id}_${w.loc || '背包'}`;
+            s.inventory.weapons[key] = { ...w, live: true };
+          }
           s.inventory.lastWeaponSyncAt = Date.now();
         }
         if (Array.isArray(p.capturedSummons) && p.capturedSummons.length > 0) {
           s.hasLiveGameData = true;
-          for (const sm of p.capturedSummons) s.inventory.summons[sm.id] = { ...sm, count: 1, live: true };
+          for (const sm of p.capturedSummons) {
+            const key = sm.uid || `${sm.id}_${sm.loc || '背包'}`;
+            s.inventory.summons[key] = { ...sm, live: true };
+          }
           s.inventory.lastSummonSyncAt = Date.now();
         }
         if (Array.isArray(p.capturedMaterials) && p.capturedMaterials.length > 0) {
           s.hasLiveGameData = true;
+          s.rareStock.synced = true;
           for (const m of p.capturedMaterials) {
             s.inventory.materials[m.id] = { ...m, live: true };
             const mappedKey = MATERIAL_ID_MAP[m.id];
             if (mappedKey) s.materialInventory[mappedKey] = m.num;
+            for (const rule of RARE_RULES) {
+              if (rule.ids.includes(String(m.id)) || rule.rx.test(m.name || '')) {
+                s.rareStock[rule.key] = m.num;
+              }
+            }
           }
           s.inventory.lastMaterialSyncAt = Date.now();
         }

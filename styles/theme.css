@@ -110,13 +110,16 @@ a:hover {
 }
 
 /* 2 行超紧凑迷你窗模式 */
+body.is-mini { overflow: hidden; height: 100vh; }
 body.is-mini .full-shell { display: none !important; }
 .mini-shell {
   display: none;
-  padding: 6px 8px;
+  padding: 8px 10px;
   background: linear-gradient(180deg, #162336 0%, #0e131d 100%);
   border: 1px solid var(--border-gold);
   height: 100vh;
+  width: 100vw;
+  overflow: hidden;
 }
 body.is-mini .mini-shell {
   display: flex;
@@ -127,7 +130,8 @@ body.is-mini .mini-shell {
 .mini-lines {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  justify-content: center;
+  gap: 6px;
   flex: 1;
   min-width: 0;
 }
@@ -135,17 +139,34 @@ body.is-mini .mini-shell {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 2px 6px;
-  background: rgba(14, 19, 29, 0.78);
+  padding: 4px 8px;
+  background: rgba(14, 19, 29, 0.85);
   border-left: 2px solid var(--border-gold);
-  font-size: 11px;
+  font-size: 11.5px;
+  line-height: 1.25;
   cursor: pointer;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.mini-line:hover { background: rgba(26, 43, 66, 0.9); }
+.mini-line:hover { background: rgba(26, 43, 66, 0.92); }
 .mini-line.raid-line { border-left-color: var(--accent-red); }
+
+/* 稀有材料网格（FFJ / JGJ / 黑钢 / 玉髓 / 青纸 / 沙漏 / 金月 / 黑钢碎） */
+.rare-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
+}
+.rare-cell {
+  background: #0d1522;
+  border: 1px solid var(--border-steel);
+  border-top: 2px solid var(--border-gold-dim);
+  padding: 5px 4px;
+  text-align: center;
+}
+.rare-val { font-size: 13px; font-weight: 700; color: var(--text-gold); }
+.rare-lbl { font-size: 9.5px; color: var(--text-muted); margin-top: 1px; }
 
 /* 仓库搜索框与卡片列表 */
 .search-input {

@@ -482,6 +482,51 @@
     return undefined;
   }
 
+  function detectDomEvents() {
+    const hash = location.hash || '';
+    if (!/^#\/?(mypage|quest|top|$)/i.test(hash)) return [];
+    const found = [];
+    const seen = new Set();
+    document.querySelectorAll('[data-href*="event/"], [data-href*="campaign"], .btn-event-banner, .prt-campaign-banners [data-href], .btn-mission-banner').forEach(el => {
+      const href = (el.getAttribute('data-href') || '').replace(/^#\/?/, '');
+      if (!href || seen.has(href)) return;
+      seen.add(href);
+      const img = el.querySelector('img');
+      const alt = (img?.getAttribute('alt') || el.getAttribute('title') || el.textContent || '').replace(/\s+/g, ' ').trim();
+      const remainMatch = (el.textContent || '').match(/(?:あと|残り)\s*[^\s]+/);
+      const kind = /godslayer|teamraid|treasureraid|defeat|advent|solotreasure|terra/i.test(href) ? '刷取活动' : '任务/剧情活动';
+      const label = alt && alt.length > 1 ? alt.slice(0, 36) : (/godslayer/i.test(href) ? '神灭战（刷取活动）' : /revival/i.test(href) ? '复刻剧情活动（含任务）' : `活动 (${href.slice(0, 22)})`);
+      found.push({ name: label, kind, route: href, remain: remainMatch ? remainMatch[0] : '进行中' });
+    });
+    return found;
+  }
+
+  function detectDomWaterDrop() {
+    if (!/^#\/?shop\/exchange\/trajectory/i.test(location.hash || '')) return null;
+    const effects = Array.from(document.querySelectorAll('.lis-active-effect'));
+    if (effects.length === 0 && document.querySelector('.prt-active-effect')) {
+      return { synced: true, active: false, buffs: '当前未开启水滴加成', expiresAt: 0 };
+    }
+    if (effects.length === 0) return null;
+    let maxSec = 0;
+    const names = [];
+    for (const el of effects) {
+      const txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
+      const nEl = el.querySelector('.txt-effect-name, .prt-effect-name, .txt-name');
+      if (nEl) names.push(nEl.textContent.trim());
+      const hm = txt.match(/(\d+)\s*(?:時間|小时|h)\s*(\d+)?\s*(?:分|m)?/i);
+      const mm = !hm ? txt.match(/(?:残り|あと|剩)\s*(\d+)\s*(?:分|m)/i) : null;
+      let sec = hm ? Number(hm[1]) * 3600 + Number(hm[2] || 0) * 60 : (mm ? Number(mm[1]) * 60 : 0);
+      if (sec > maxSec) maxSec = sec;
+    }
+    return {
+      synced: true,
+      active: maxSec > 0 || names.length > 0,
+      buffs: names.slice(0, 3).join(' · ') || '水滴加成生效中',
+      expiresAt: maxSec > 0 ? Date.now() + maxSec * 1000 : 0
+    };
+  }
+
   function scheduleScan() {
     if (scanTimer) clearTimeout(scanTimer);
     scanTimer = setTimeout(() => {
@@ -490,8 +535,12 @@
       renderGachaContextPopup();
       renderExpeditionOverlay();
       const domUnclaimed = detectDomUnclaimedCount();
+      const domEvents = detectDomEvents();
+      const domWd = detectDomWaterDrop();
       const payload = { badgeAppliedCount, textTranslatedCount };
       if (typeof domUnclaimed === 'number') payload.unclaimedRaidCount = domUnclaimed;
+      if (domEvents.length > 0) payload.liveEvents = domEvents;
+      if (domWd) payload.waterDrop = domWd;
       chrome.runtime.sendMessage({ type: 'PASSIVE_OBSERVE', payload }).catch(() => {});
     }, 240);
   }
@@ -530,6 +579,9 @@
         scheduleScan();
       }
       if (msg.type === 'FORCE_RESCAN') scheduleScan();
+      if (msg.type === 'RUN_FULL_SYNC') {
+        window.postMessage({ source: 'GBF_NAV_CMD', cmd: 'RUN_FULL_SYNC' }, '*');
+      }
     });
   }
 
