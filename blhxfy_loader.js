@@ -1,4 +1,8 @@
-// GBF 领航员 · 页面主世界 BLHXFY 检测与自动装载器（零冲突设计）
+// GBF 领航员 · 页面主世界 BLHXFY 零延迟检测与自动装载器 v1.7.1
+// 关键修复：
+//   1. 在 document_start 0ms 立即注入 vendor/blhxfy.user.js（不再延迟 150ms 错过 GBF 首批 XHR！）
+//   2. 清除 sessionStorage['blhxfy:startTime'] 防止快速刷新被 BLHXFY 1 秒节流跳过
+//   3. 若用户已装外部 BLHXFY，双方通过 window.BLHXFY 自动互斥，绝不重复加载
 (() => {
   if (window.__GBF_NAV_BLHXFY_LOADER_RAN__) return;
   window.__GBF_NAV_BLHXFY_LOADER_RAN__ = true;
@@ -6,7 +10,7 @@
   const curScript = document.currentScript;
   const blhUrl = curScript?.dataset?.blhxfyUrl || '';
 
-  // 提供轻量 GM_xmlhttpRequest 桥接，让内置 BLHXFY 的可选 AI 翻译也能正常使用
+  // 轻量 GM_xmlhttpRequest 桥接（供内置 BLHXFY 的可选 AI 翻译使用）
   if (typeof window.GM_xmlhttpRequest !== 'function') {
     let seq = 0;
     const pending = new Map();
@@ -43,36 +47,28 @@
     try { window.postMessage({ source: 'GBF_NAV_BLHXFY_STATUS', active, mode }, '*'); } catch {}
   }
 
-  function checkAndLoad() {
-    // 若用户已在浏览器用户脚本/油猴里装了外部 BLHXFY，直接礼让，绝不重复加载！
-    if (window.BLHXFY) {
-      report(true, 'external');
-      return;
-    }
-    if (!blhUrl) {
-      report(false, 'none');
-      return;
-    }
-    const s = document.createElement('script');
-    s.src = blhUrl;
-    s.onload = () => {
-      report(Boolean(window.BLHXFY), window.BLHXFY ? 'bundled' : 'failed');
-      s.remove();
-    };
-    s.onerror = () => {
-      report(false, 'failed');
-      s.remove();
-    };
-    (document.head || document.documentElement).appendChild(s);
+  // 若外部 BLHXFY 已先运行，直接礼让
+  if (window.BLHXFY) {
+    report(true, 'external');
+    return;
+  }
+  if (!blhUrl) {
+    report(false, 'none');
+    return;
   }
 
-  // 等待 document.body 就绪 + 150ms 礼让窗口给外部用户脚本先注册 window.BLHXFY
-  const startWhenReady = () => {
-    if (!document.body) {
-      setTimeout(startWhenReady, 30);
-      return;
-    }
-    setTimeout(checkAndLoad, 150);
+  try { sessionStorage.removeItem('blhxfy:startTime'); } catch {}
+
+  const s = document.createElement('script');
+  s.src = blhUrl;
+  s.async = false;
+  s.onload = () => {
+    report(Boolean(window.BLHXFY), window.BLHXFY ? 'bundled' : 'failed');
+    s.remove();
   };
-  startWhenReady();
+  s.onerror = () => {
+    report(false, 'failed');
+    s.remove();
+  };
+  (document.head || document.documentElement).appendChild(s);
 })();

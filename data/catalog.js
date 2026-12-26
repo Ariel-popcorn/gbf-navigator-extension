@@ -719,15 +719,25 @@ window.GBF_NAV_CATALOG = {
   // ── 8. 游戏内常驻高频嵌入图片锚点（基于 GBF 2026 真实前端路由与 CSS 类名提取）──
   // 全面覆盖：主页菱形按钮、商店全部常驻宫格、商店底栏 4 标签、Contents 12 宫格（绝不碰限时活动横幅）
   uiImageAnchors: [
-    // 主页高频按钮
-    { match: /btn_quest|mypage.*quest|^quest(\/|$)/i, hrefMatch: /^quest(\/|$)/i, selector: '.btn-quest, [data-href="quest"], [data-href^="quest/"]', zh: '任务', style: 'crimson', svg: 'assets/ui_zh/btn_quest.svg' },
-    { match: /btn_party|mypage.*party|^party(\/|$)/i, hrefMatch: /^party(\/|$)/i, selector: '.btn-party, [data-href^="party/"]', zh: '编成', style: 'royal', svg: 'assets/ui_zh/btn_party.svg' },
-    { match: /btn_list|btn_enhance|enhancement/i, hrefMatch: /^(enhancement|list)(\/|$)/i, selector: '.btn-list, .btn-enhance, [data-href^="enhancement"], [data-href="list"]', zh: '强化', style: 'teal', svg: 'assets/ui_zh/btn_list.svg' },
-    { match: /btn_gacha|^gacha(\/|$)/i, hrefMatch: /^gacha(\/|$)/i, selector: '.btn-gacha, [data-href="gacha"], [data-href^="gacha/"]', zh: '抽卡', style: 'gold', svg: 'assets/ui_zh/btn_gacha.svg' },
-    { match: /btn_shop|^shop$/i, hrefMatch: /^shop$/i, selector: '.btn-shop, [data-href="shop"]', zh: '商店', style: 'purple', svg: 'assets/ui_zh/btn_shop.svg' },
-    { match: /coopraid/i, hrefMatch: /^coopraid/i, selector: '[data-href^="coopraid"]', zh: '共斗', style: 'royal', svg: 'assets/ui_zh/btn_coop.svg' },
-    { match: /present/i, hrefMatch: /^present/i, selector: '.btn-present, [data-href^="present"]', zh: '礼物箱', style: 'gold' },
-    { match: /guild/i, hrefMatch: /^guild/i, selector: '.btn-link-guild, [data-href^="guild"]', zh: '骑空团', style: 'royal' },
+    // 全局菜单（Menu 展开页的全部 21 个按钮 — 100% 对应 GBF 真实 css/common/index.css 类名！）
+    { selector: '.btn-global-party, .btn-party, [data-href^="party/"]', hrefMatch: /^party(\/|$)/i, match: /btn_party|btn-global-party/i, zh: '编成', style: 'royal', svg: 'assets/ui_zh/btn_party.svg' },
+    { selector: '.btn-global-enhancement, .btn-enhance, [data-href^="enhancement"]', hrefMatch: /^enhancement(\/|$)/i, match: /btn_enhance|btn-global-enhancement/i, zh: '强化', style: 'teal', svg: 'assets/ui_zh/btn_list.svg' },
+    { selector: '.btn-global-coopraid, [data-href^="coopraid"]', hrefMatch: /^coopraid/i, match: /coopraid|btn-global-coopraid/i, zh: '共斗', style: 'royal', svg: 'assets/ui_zh/btn_coop.svg' },
+    { selector: '.btn-global-gacha, .btn-gacha, [data-href="gacha"], [data-href^="gacha/"]', hrefMatch: /^gacha(\/|$)/i, match: /btn_gacha|btn-global-gacha/i, zh: '抽卡', style: 'gold', svg: 'assets/ui_zh/btn_gacha.svg' },
+    { selector: '.btn-global-quest, .btn-quest, [data-href="quest"], [data-href^="quest/"]', hrefMatch: /^quest(\/|$)/i, match: /btn_quest|btn-global-quest/i, zh: '任务', style: 'crimson', svg: 'assets/ui_zh/btn_quest.svg' },
+    { selector: '.txt-global-profile, [data-href^="profile"]', hrefMatch: /^profile/i, match: /txt-global-profile/i, zh: '个人资料', style: 'royal' },
+    { selector: '.txt-global-archive, [data-href^="archive"]', hrefMatch: /^archive/i, match: /txt-global-archive/i, zh: '露莉亚笔记', style: 'royal' },
+    { selector: '.txt-global-guild, .btn-link-guild, [data-href^="guild"]', hrefMatch: /^guild/i, match: /txt-global-guild|btn-link-guild/i, zh: '骑空团', style: 'royal' },
+    { selector: '.txt-global-item, [data-href="item"], [data-href^="item/"]', hrefMatch: /^item(\/|$)/i, match: /txt-global-item/i, zh: '道具', style: 'teal' },
+    { selector: '.txt-global-shop, .btn-shop, [data-href="shop"]', hrefMatch: /^shop$/i, match: /txt-global-shop|btn_shop/i, zh: '商店', style: 'purple', svg: 'assets/ui_zh/btn_shop.svg' },
+    { selector: '.txt-global-present, .btn-present, [data-href^="present"]', hrefMatch: /^present/i, match: /txt-global-present|btn-present/i, zh: '礼物箱', style: 'gold' },
+    { selector: '.txt-global-pass, [data-href*="pass"]', hrefMatch: /pass/i, match: /txt-global-pass/i, zh: '通行证', style: 'teal' },
+    { selector: '.txt-global-list, .btn-list, [data-href="list"]', hrefMatch: /^list$/i, match: /txt-global-list|btn_list/i, zh: '装备列表', style: 'teal' },
+    { selector: '.txt-global-container, [data-href^="container"]', hrefMatch: /^container/i, match: /txt-global-container/i, zh: '仓库', style: 'teal' },
+    { selector: '.txt-global-friend, [data-href^="friend"]', hrefMatch: /^friend/i, match: /txt-global-friend/i, zh: '好友', style: 'royal' },
+    { selector: '.txt-global-world, [data-href^="world"]', hrefMatch: /^world/i, match: /txt-global-world/i, zh: '世界地图', style: 'royal' },
+    { selector: '.btn-global-setting, [data-href^="setting"]', hrefMatch: /^setting/i, match: /btn-global-setting/i, zh: '设置', style: 'gold' },
+    { selector: '.btn-global-help, [data-href^="help"]', hrefMatch: /^help/i, match: /btn-global-help/i, zh: '帮助', style: 'royal' },
 
     // 商店首页全部常驻宫格（对应你的截图 190856.png）
     { match: /treasure_shop|exchange\/list|btn-treasure-shop/i, hrefMatch: /^shop\/exchange\/list/i, selector: '.btn-treasure-shop, [data-href^="shop/exchange/list"]', zh: '素材兑换', style: 'gold' },

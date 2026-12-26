@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "GBF 领航员 · Navigator",
   "short_name": "GBF领航员",
-  "version": "1.7.0",
+  "version": "1.7.1",
   "description": "专为 GBF Accelerator Browser 打造的伴侣插件：未装BLHXFY自动启用内置BLHXFY v2.9.5完整汉化+原风角标、实盘读取六属3.0/法武/龙武/U武进度、灰机中文活动与剩余天数、攻略站同款无裁剪武器/召唤盘。",
   "icons": {
     "16": "assets/icon-16.png",

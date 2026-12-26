@@ -404,66 +404,82 @@
         await sleep(300);
       }
 
-      report('③ 读取背包角色列表...', 50);
-      for (const prefix of ['npc/list', 'list/npc_list', 'rest/list/npc']) {
-        let hitPrefix = 0;
-        for (let p = 1; p <= 8; p++) {
-          const r = await callGameApi(`${prefix}/${p}/1`, 'GET');
-          const arr = extractListArray(r.data);
-          if (!r.ok || !arr || arr.length === 0) break;
-          hitPrefix += (r.counts?.chars || arr.length);
-          const last = Number(r.data?.last || 0);
-          if (last && p >= last) break;
-          await sleep(280);
+      report('③ 读取背包角色列表（POST npc/list）...', 46);
+      const listPayload = { special_token: null, is_new: true, status: '', use_default: 0 };
+      for (let p = 1; p <= 15; p++) {
+        let r = await callGameApi(`npc/list/${p}`, 'POST', listPayload);
+        if (!r.ok || extractListArray(r.data).length === 0) {
+          r = await callGameApi(`npc/list/${p}/1`, 'GET');
         }
-        totals.chars += hitPrefix;
-        if (hitPrefix > 0) break;
+        const arr = extractListArray(r.data);
+        if (!r.ok || !arr || arr.length === 0) break;
+        totals.chars += (r.counts?.chars || arr.length);
+        const last = Number(r.data?.last || 0);
+        if (last && p >= last) break;
+        await sleep(260);
       }
 
-      report('④ 读取背包武器与召唤石...', 70);
-      for (let p = 1; p <= 6; p++) {
-        const r = await callGameApi(`weapon/list/${p}/1`, 'GET');
+      report('④ 读取背包武器与召唤石（POST weapon/list & summon/list）...', 66);
+      for (let p = 1; p <= 10; p++) {
+        let r = await callGameApi(`weapon/list/${p}`, 'POST', listPayload);
+        if (!r.ok || extractListArray(r.data).length === 0) {
+          r = await callGameApi(`weapon/list/${p}/1`, 'GET');
+        }
         const arr = extractListArray(r.data);
         if (!r.ok || !arr || arr.length === 0) break;
         totals.weapons += (r.counts?.weapons || 0);
         const last = Number(r.data?.last || 0);
         if (last && p >= last) break;
-        await sleep(280);
+        await sleep(260);
       }
-      for (let p = 1; p <= 6; p++) {
-        const r = await callGameApi(`summon/list/${p}/1`, 'GET');
+      for (let p = 1; p <= 8; p++) {
+        let r = await callGameApi(`summon/list/${p}`, 'POST', listPayload);
+        if (!r.ok || extractListArray(r.data).length === 0) {
+          r = await callGameApi(`summon/list/${p}/1`, 'GET');
+        }
         const arr = extractListArray(r.data);
         if (!r.ok || !arr || arr.length === 0) break;
         totals.summons += (r.counts?.summons || 0);
         const last = Number(r.data?.last || 0);
         if (last && p >= last) break;
-        await sleep(280);
+        await sleep(260);
       }
 
-      report('⑤ 读取仓库（1~6号）武器与召唤石...', 88);
-      for (let cid = 1; cid <= 6; cid++) {
-        const wR = await callGameApi(`container/weapon_list/${cid}/1`, 'GET');
+      report('⑤ 读取真实已开通仓库（武器仓 + 召唤仓）...', 84);
+      const wcMeta = await callGameApi('container/containers/weapon', 'GET');
+      const wCids = extractListArray(wcMeta.data).map(c => c.id).filter(Boolean);
+      for (const cid of (wCids.length ? wCids : [1, 2, 3, 4, 5, 6])) {
+        let wR = await callGameApi(`container/weapon_list/${cid}/1`, 'POST', listPayload);
+        if (!wR.ok || extractListArray(wR.data).length === 0) wR = await callGameApi(`container/weapon_list/${cid}/1`, 'GET');
         if (wR.ok && extractListArray(wR.data).length > 0) {
           totals.weapons += (wR.counts?.weapons || 0);
-          const wLast = Math.min(Number(wR.data?.last || 1), 6);
+          const wLast = Math.min(Number(wR.data?.last || 1), 8);
           for (let p = 2; p <= wLast; p++) {
-            await sleep(260);
-            const wr2 = await callGameApi(`container/weapon_list/${cid}/${p}`, 'GET');
+            await sleep(240);
+            let wr2 = await callGameApi(`container/weapon_list/${cid}/${p}`, 'POST', listPayload);
+            if (!wr2.ok || extractListArray(wr2.data).length === 0) wr2 = await callGameApi(`container/weapon_list/${cid}/${p}`, 'GET');
             totals.weapons += (wr2.counts?.weapons || 0);
           }
         }
-        await sleep(260);
-        const sR = await callGameApi(`container/summon_list/${cid}/1`, 'GET');
+        await sleep(240);
+      }
+
+      const scMeta = await callGameApi('container/containers/summon', 'GET');
+      const sCids = extractListArray(scMeta.data).map(c => c.id).filter(Boolean);
+      for (const cid of (sCids.length ? sCids : [1, 2, 3, 4, 5, 6])) {
+        let sR = await callGameApi(`container/summon_list/${cid}/1`, 'POST', listPayload);
+        if (!sR.ok || extractListArray(sR.data).length === 0) sR = await callGameApi(`container/summon_list/${cid}/1`, 'GET');
         if (sR.ok && extractListArray(sR.data).length > 0) {
           totals.summons += (sR.counts?.summons || 0);
-          const sLast = Math.min(Number(sR.data?.last || 1), 6);
+          const sLast = Math.min(Number(sR.data?.last || 1), 8);
           for (let p = 2; p <= sLast; p++) {
-            await sleep(260);
-            const sr2 = await callGameApi(`container/summon_list/${cid}/${p}`, 'GET');
+            await sleep(240);
+            let sr2 = await callGameApi(`container/summon_list/${cid}/${p}`, 'POST', listPayload);
+            if (!sr2.ok || extractListArray(sr2.data).length === 0) sr2 = await callGameApi(`container/summon_list/${cid}/${p}`, 'GET');
             totals.summons += (sr2.counts?.summons || 0);
           }
         }
-        await sleep(260);
+        await sleep(240);
       }
 
       const missing = [];

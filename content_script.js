@@ -102,27 +102,30 @@
 
   function clearImageOverlays() {
     document.querySelectorAll('.gbf-nav-native-badge, .gbf-nav-local-img').forEach(el => el.remove());
+    document.querySelectorAll('.gbf-nav-has-badge').forEach(el => el.classList.remove('gbf-nav-has-badge'));
   }
 
   function mountBadge(el, zh, styleName, svgPath) {
-    if (!el || el.querySelector('.gbf-nav-native-badge, .gbf-nav-local-img')) return false;
-    if (el.closest('.prt-special-banner, .prt-campaign-banners, .cnt-campaign-banner')) return false;
-    const rect = el.getBoundingClientRect();
-    if (rect.width < 22 || rect.height < 18) return false;
+    if (!el) return false;
+    const host = (String(el.className || '').includes('txt-global-') && el.parentElement) ? el.parentElement : el;
+    if (host.classList.contains('gbf-nav-has-badge') || host.closest('.gbf-nav-has-badge') || host.querySelector('.gbf-nav-native-badge, .gbf-nav-local-img')) return false;
+    if (host.closest('.prt-special-banner, .prt-campaign-banners, .cnt-campaign-banner')) return false;
+    const rect = host.getBoundingClientRect();
+    if (rect.width < 20 || rect.height < 12) return false;
 
-    el.classList.add('gbf-nav-anchor-rel');
+    host.classList.add('gbf-nav-anchor-rel', 'gbf-nav-has-badge');
     if (settings.imageBadgeMode === 'local_replace' && svgPath) {
       const img = document.createElement('img');
       img.className = 'gbf-nav-local-img';
       img.src = chrome.runtime.getURL(svgPath);
       img.alt = zh;
-      el.appendChild(img);
+      host.appendChild(img);
     } else {
       const badge = document.createElement('span');
       const posClass = settings.imageBadgePlacement === 'center' ? 'pos-center' : '';
       badge.className = `gbf-nav-native-badge style-${styleName || 'gold'} ${posClass}`;
       badge.textContent = zh;
-      el.appendChild(badge);
+      host.appendChild(badge);
     }
     return true;
   }
@@ -136,7 +139,7 @@
     let count = 0;
     const anchors = CAT.uiImageAnchors || [];
     const candidates = Array.from(document.querySelectorAll(
-      '[data-href], .btn-banner, .btn-thumbnail, .btn-quest, .btn-party, .btn-list, .btn-enhance, .btn-gacha, .btn-shop, .btn-treasure-shop, .btn-archaic, .btn-arcarum-banner, .btn-coin-shop, .btn-stone-shop, .btn-present, .btn-link-guild'
+      '[data-href], .btn-global-party, .btn-global-enhancement, .btn-global-coopraid, .btn-global-gacha, .btn-global-quest, .btn-global-sub-3, .btn-global-sub-4, .btn-global-setting, .btn-global-help, [class*="txt-global-"], .btn-banner, .btn-thumbnail, .btn-quest, .btn-party, .btn-list, .btn-enhance, .btn-gacha, .btn-shop, .btn-treasure-shop, .btn-archaic, .btn-arcarum-banner, .btn-coin-shop, .btn-stone-shop, .btn-present, .btn-link-guild'
     ));
 
     for (const el of candidates) {
@@ -173,12 +176,14 @@
     return count;
   }
 
-  // 5. 完整内置基础汉化 + 2025-2026 缺漏补翻（自动避开 BLHXFY 冲突）
+  // 5. 静态 SSR 界面补翻 + 2025-2026 缺漏补翻（始终补全 BLHXFY 不翻译的静态菜单提示与 2026 新词）
+  const STATIC_MENU_DICT = [
+    ['バトルなどの動作が重い時は、設定変更により改善される場合があります。', '战斗等画面卡顿时，可通过修改「设置」改善流畅度。'],
+    ['イベント情報', '活动情报']
+  ];
   function applyTextTranslation(root = document.body) {
     if (!settings.translationEnabled || !root) return 0;
-    const dict = blhxfyDetected
-      ? I18N.gap2026
-      : [...I18N.gap2026, ...I18N.baseUi];
+    const dict = [...STATIC_MENU_DICT, ...I18N.gap2026, ...I18N.baseUi];
     if (!dict.length) return 0;
 
     let hitCount = 0;
@@ -577,7 +582,13 @@
     });
 
     const obs = new MutationObserver(() => scheduleScan());
-    obs.observe(document.body || document.documentElement, { childList: true, subtree: true });
+    obs.observe(document.body || document.documentElement, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['class', 'style']
+    });
+    document.addEventListener('click', () => setTimeout(scheduleScan, 180), true);
 
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== 'local') return;
