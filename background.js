@@ -53,11 +53,14 @@ const DEFAULT_LIVE_STATE = {
     event_daily: { done: true, period: 'daily', kind: 'todo', label: '每日 · 当期活动 5 次救援', reward: '+50 石', route: 'quest/assist' },
     skyscope_weekly: { done: false, period: 'weekly', kind: 'todo', label: '每周 · Skyscope 周常 15 项', reward: '+100 石', route: 'mission' },
     sandbox_monthly: { done: false, period: 'monthly', kind: 'todo', label: '每月 · 沙盒月替 + 月常任务', reward: '素材+石', route: 'replicard' },
-    pro_magna: { done: false, period: 'daily', kind: 'raid', label: '日课副本 · Pro 扫荡（星本/方阵）', reward: '待确认', route: 'quest/extra' },
-    pro_sixdragons: { done: false, period: 'daily', kind: 'raid', label: '日课副本 · 六龙 / 大巴自发', reward: '待确认', route: 'quest/assist' },
-    unclaimed_raids: { done: false, period: 'daily', kind: 'raid', label: '未确认副本 · 领取多人战结算', reward: '去查看', route: 'quest/assist/unclaimed' },
-    sandbox_aap: { done: false, period: 'daily', kind: 'raid', label: '沙盒防溢出 · AAP / 探险队', reward: '92/100', route: 'arcarum2' }
+    sandbox_aap: { done: false, period: 'daily', kind: 'todo', label: '沙盒防溢出 · AAP / 探险队', reward: '92/100', route: 'arcarum2' }
   },
+  // 每日副本自发追踪（独立于「未确认副本」，支持用户自定义添加/删除，每日 04:00 自动归零）
+  dailyRaids: [
+    { id: 'raid_pbhl', name: '大巴 / 超巴猎金自发', done: 0, target: 1, route: 'quest/assist' },
+    { id: 'raid_sixdragons', name: '六龙自发', done: 0, target: 6, route: 'quest/multi/0' },
+    { id: 'raid_pro', name: 'Pro 扫荡（星本 / 方阵）', done: 0, target: 1, route: 'quest/extra' }
+  ],
   inventory: {
     chars: {},
     weapons: {},
@@ -113,6 +116,9 @@ async function ensureInitialized() {
     mergedTasks[k] = { ...def, ...(state.tasks?.[k] || {}), period: def.period, kind: def.kind, route: def.route };
   }
   state.tasks = mergedTasks;
+  if (!Array.isArray(state.dailyRaids)) {
+    state.dailyRaids = structuredClone(DEFAULT_LIVE_STATE.dailyRaids);
+  }
   state.materialInventory = { ...DEFAULT_LIVE_STATE.materialInventory, ...(state.materialInventory || {}) };
   state.inventory = {
     ...DEFAULT_LIVE_STATE.inventory,
@@ -128,6 +134,7 @@ async function ensureInitialized() {
     for (const [k, t] of Object.entries(state.tasks)) {
       if (t.period === 'daily') state.tasks[k].done = false;
     }
+    for (const r of state.dailyRaids) r.done = 0;
     state.lastResetDateJst = todayKey;
   } else if (!state.lastResetDateJst) {
     state.lastResetDateJst = todayKey;
@@ -214,9 +221,12 @@ async function updateLiveState(patchFn) {
 }
 
 function updateBadgeCount(state) {
-  const pending = Object.values(state.tasks || {}).filter(t => !t.done).length;
-  chrome.action.setBadgeText({ text: pending > 0 ? String(pending) : '' });
-  chrome.action.setBadgeBackgroundColor({ color: pending > 0 ? '#B93138' : '#268C5A' });
+  const pendingTodos = Object.values(state.tasks || {}).filter(t => !t.done).length;
+  const pendingRaids = (state.dailyRaids || []).filter(r => r.done < r.target).length;
+  const unclaimed = Number(state.unclaimedRaidCount || 0);
+  const total = pendingTodos + pendingRaids + unclaimed;
+  chrome.action.setBadgeText({ text: total > 0 ? String(total) : '' });
+  chrome.action.setBadgeBackgroundColor({ color: unclaimed > 0 ? '#D93025' : total > 0 ? '#B93138' : '#268C5A' });
 }
 
 async function broadcastToGameTabs(message) {
@@ -331,6 +341,41 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       sendResponse({ ok: true, state });
       return;
     }
+    if (msg.type === 'UPDATE_DAILY_RAID') {
+      const state = await updateLiveState(s => {
+        const list = Array.isArray(s.dailyRaids) ? s.dailyRaids : [];
+        const item = list.find(r => r.id === msg.raidId);
+        if (item) {
+          const delta = Number(msg.delta || 0);
+          item.done = Math.max(0, Math.min(item.target, (item.done || 0) + delta));
+        }
+        s.dailyRaids = list;
+        return s;
+      });
+      sendResponse({ ok: true, state });
+      return;
+    }
+    if (msg.type === 'ADD_DAILY_RAID') {
+      const state = await updateLiveState(s => {
+        const name = String(msg.name || '').trim();
+        const target = Math.max(1, Math.min(99, Number(msg.target || 1)));
+        const route = String(msg.route || 'quest/assist').trim().replace(/^#\/?/, '') || 'quest/assist';
+        if (name) {
+          s.dailyRaids = [...(s.dailyRaids || []), { id: 'raid_' + Date.now(), name, done: 0, target, route }];
+        }
+        return s;
+      });
+      sendResponse({ ok: true, state });
+      return;
+    }
+    if (msg.type === 'DELETE_DAILY_RAID') {
+      const state = await updateLiveState(s => {
+        s.dailyRaids = (s.dailyRaids || []).filter(r => r.id !== msg.raidId);
+        return s;
+      });
+      sendResponse({ ok: true, state });
+      return;
+    }
     if (msg.type === 'TOGGLE_MANUAL_CHAR') {
       const state = await updateLiveState(s => {
         const id = String(msg.charId || '');
@@ -375,17 +420,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           }
         }
         if (typeof p.unclaimedRaidCount === 'number') {
-          s.unclaimedRaidCount = p.unclaimedRaidCount;
+          s.unclaimedRaidCount = Math.max(0, p.unclaimedRaidCount);
           s.hasLiveGameData = true;
-          if (s.tasks.unclaimed_raids) {
-            s.tasks.unclaimed_raids.done = p.unclaimedRaidCount === 0;
-            s.tasks.unclaimed_raids.reward = p.unclaimedRaidCount > 0 ? `未确认 ${p.unclaimedRaidCount}` : '已清 ✓';
-          }
         }
-        if (typeof p.proRemainCount === 'number' && s.tasks.pro_magna) {
+        if (typeof p.proRemainCount === 'number') {
           s.hasLiveGameData = true;
-          s.tasks.pro_magna.done = p.proRemainCount === 0;
-          s.tasks.pro_magna.reward = p.proRemainCount === 0 ? '已扫 ✓' : `剩 ${p.proRemainCount} 项`;
+          const pro = (s.dailyRaids || []).find(r => r.id === 'raid_pro');
+          if (pro) pro.done = p.proRemainCount === 0 ? pro.target : 0;
         }
         if (p.waterDrop) { s.waterDrop = { ...s.waterDrop, ...p.waterDrop }; s.hasLiveGameData = true; }
         if (p.coopCompleted === true && s.tasks.coop_daily) { s.tasks.coop_daily.done = true; s.hasLiveGameData = true; }

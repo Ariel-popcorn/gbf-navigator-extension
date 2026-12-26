@@ -466,6 +466,22 @@
   }
 
   let scanTimer = null;
+  function detectDomUnclaimedCount() {
+    const hash = location.hash || '';
+    if (/^#\/?quest\/assist\/unclaimed/i.test(hash)) {
+      const rows = document.querySelectorAll('.unclaimed-list .btn-multi-raid, .prt-raid-list .btn-multi-raid, .lis-raid');
+      if (document.querySelector('.unclaimed-list, .prt-raid-list, .txt-empty')) {
+        return rows.length;
+      }
+    }
+    const badgeEl = document.querySelector('.btn-unclaimed .num, [data-href*="unclaimed"] .num, .ico-unclaimed-num');
+    if (badgeEl) {
+      const n = parseInt((badgeEl.textContent || '').trim(), 10);
+      if (!Number.isNaN(n)) return n;
+    }
+    return undefined;
+  }
+
   function scheduleScan() {
     if (scanTimer) clearTimeout(scanTimer);
     scanTimer = setTimeout(() => {
@@ -473,10 +489,10 @@
       const badgeAppliedCount = applyImageBadges();
       renderGachaContextPopup();
       renderExpeditionOverlay();
-      chrome.runtime.sendMessage({
-        type: 'PASSIVE_OBSERVE',
-        payload: { badgeAppliedCount, textTranslatedCount }
-      }).catch(() => {});
+      const domUnclaimed = detectDomUnclaimedCount();
+      const payload = { badgeAppliedCount, textTranslatedCount };
+      if (typeof domUnclaimed === 'number') payload.unclaimedRaidCount = domUnclaimed;
+      chrome.runtime.sendMessage({ type: 'PASSIVE_OBSERVE', payload }).catch(() => {});
     }, 240);
   }
 

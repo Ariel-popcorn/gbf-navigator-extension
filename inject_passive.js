@@ -69,10 +69,12 @@
         emit({ coopCompleted: allDone });
       }
     }
-    if (url.includes('/quest/unclaimed_reward') || url.includes('/quest/assist_unclaimed') || url.includes('/quest/content/newassist')) {
-      const unclaimed = data?.unclaimed_count ?? data?.unclaimed_reward_count ?? (Array.isArray(data?.list) && url.includes('unclaimed') ? data.list.length : undefined);
-      if (unclaimed != null && !Number.isNaN(Number(unclaimed))) {
-        emit({ unclaimedRaidCount: Number(unclaimed) });
+    if (url.includes('/quest/unclaimed_reward') || url.includes('/quest/assist_unclaimed') || url.includes('/quest/content/newassist') || url.includes('/rest/quest/assist_list')) {
+      const explicitCount = data?.unclaimed_count ?? data?.unclaimed_reward_count ?? data?.unclaimed_num ?? data?.option?.unclaimed_count ?? data?.option?.unclaimed_num;
+      const listLen = (url.includes('unclaimed') && Array.isArray(data?.list)) ? data.list.length : undefined;
+      const count = explicitCount != null ? Number(explicitCount) : listLen;
+      if (count != null && !Number.isNaN(count)) {
+        emit({ unclaimedRaidCount: count });
       }
     }
     if (url.includes('/quest/content/bulk_pro_quest_skip') || url.includes('/rest/quest/skip_quest_list')) {

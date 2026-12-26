@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "GBF 领航员 · Navigator",
   "short_name": "GBF领航员",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "专为 GBF Accelerator Browser 打造的伴侣插件：顶栏一键开主面板/2行迷你条、真实仓库检索与225套配队Box匹配、内置基础汉化+2026补漏+原风中文角标、长按查最值刷点全链路溯源。",
   "icons": {
     "16": "assets/icon-16.png",

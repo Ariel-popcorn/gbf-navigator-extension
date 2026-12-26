@@ -12,6 +12,7 @@
   let state = {};
   let activeTab = 'today';
   let showElementPicker = false;
+  let showAddRaidForm = false;
   let invSubTab = 'chars'; // 'chars' | 'weapons' | 'summons' | 'materials' | 'teams'
   let invQuery = '';
   let invElement = 'all';
@@ -69,18 +70,21 @@
 
   function getStats() {
     const tasks = Object.values(state.tasks || {});
-    const pendingAll = tasks.filter(t => !t.done);
-    const daily = pendingAll.filter(t => t.kind === 'todo' && t.period === 'daily').length;
-    const weekly = pendingAll.filter(t => t.kind === 'todo' && t.period === 'weekly').length;
-    const monthly = pendingAll.filter(t => t.kind === 'todo' && t.period === 'monthly').length;
-    const raidTasks = pendingAll.filter(t => t.kind === 'raid').length;
-    const unclaimedLive = Number(state.unclaimedRaidCount || 0);
+    const pendingTasks = tasks.filter(t => !t.done);
+    const raids = Array.isArray(state.dailyRaids) ? state.dailyRaids : [];
+    const pendingDailyRaids = raids.filter(r => (r.done || 0) < (r.target || 1)).length;
+
+    const daily = pendingTasks.filter(t => t.period === 'daily').length + pendingDailyRaids;
+    const weekly = pendingTasks.filter(t => t.period === 'weekly').length;
+    const monthly = pendingTasks.filter(t => t.period === 'monthly').length;
+    const unclaimedLive = Math.max(0, Number(state.unclaimedRaidCount || 0));
     return {
-      total: pendingAll.length,
-      daily, weekly, monthly,
-      raidTasks,
-      unclaimedLive,
-      raidDisplayCount: unclaimedLive > 0 ? unclaimedLive : raidTasks
+      total: pendingTasks.length + pendingDailyRaids + unclaimedLive,
+      daily,
+      weekly,
+      monthly,
+      pendingDailyRaids,
+      unclaimedLive
     };
   }
 
@@ -107,11 +111,11 @@
     document.body.classList.toggle('is-mini', Boolean(settings.miniMode));
 
     const st = getStats();
-    // 2 行迷你窗文案更新
+    // 2 行迷你窗文案更新：第 1 行严格为日/周/月待办；第 2 行严格为游戏内真实「未确认副本（#quest/assist/unclaimed）」场次！
     $('#miniTodoText').textContent = `日 ${st.daily} ｜ 周 ${st.weekly} ｜ 月 ${st.monthly}`;
-    $('#miniRaidText').textContent = st.unclaimedLive > 0
-      ? `未领结算 ${st.unclaimedLive} 场`
-      : `待清副本 ${st.raidTasks} 项`;
+    const miniRaidEl = $('#miniRaidText');
+    miniRaidEl.textContent = `${st.unclaimedLive} 场`;
+    miniRaidEl.style.color = st.unclaimedLive > 0 ? '#ff8a8a' : '#7af0b3';
 
     // 完整面板顶栏更新
     $('#rankLabel').textContent = `R${state.playerRank || 186}`;
@@ -164,13 +168,46 @@
       </div>
     `).join('');
 
+    const dailyRaids = Array.isArray(state.dailyRaids) ? state.dailyRaids : [];
+    const dailyRaidsHtml = dailyRaids.map(r => {
+      const done = Number(r.done || 0);
+      const target = Math.max(1, Number(r.target || 1));
+      const finished = done >= target;
+      return `
+        <div class="task-row ${finished ? 'done' : ''}">
+          <div style="display:flex;align-items:center;gap:6px;min-width:0;flex:1;">
+            <span class="task-check" data-raid-delta="${esc(r.id)}" data-delta="${finished ? -done : 1}" style="cursor:pointer;" title="点击快速 +1 / 重置">${finished ? '✓' : ''}</span>
+            <span class="task-text" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(r.name)}</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:4px;">
+            <span style="font-size:11px;font-weight:700;color:${finished ? '#7af0b3' : 'var(--text-gold)'};">${done}/${target}</span>
+            <button class="btn btn-sm" data-raid-delta="${esc(r.id)}" data-delta="-1" title="减 1">-</button>
+            <button class="btn btn-sm" data-raid-delta="${esc(r.id)}" data-delta="1" title="刷完 1 次">+1</button>
+            <button class="btn btn-sm btn-gold" data-nav-route="${esc(r.route || 'quest/assist')}" title="直达 /#${esc(r.route || 'quest/assist')}">直达↗</button>
+            <button class="btn btn-sm" data-raid-del="${esc(r.id)}" title="删除此副本追踪">×</button>
+          </div>
+        </div>
+      `;
+    }).join('') || `<div style="color:var(--text-muted);font-size:11px;padding:4px 0;">暂无自定义每日副本，点下方添加。</div>`;
+
+    const addRaidFormHtml = showAddRaidForm ? `
+      <div style="margin-top:8px;padding-top:8px;border-top:1px dashed var(--border-gold-dim);display:flex;flex-direction:column;gap:6px;">
+        <input id="newRaidName" class="search-input" type="text" placeholder="副本名称（如：火M3自发 / 极巴 / 天元 / 阿卡夏）" />
+        <div style="display:flex;gap:6px;">
+          <input id="newRaidTarget" class="search-input" type="number" min="1" max="99" value="1" style="width:86px;" placeholder="次数" />
+          <input id="newRaidRoute" class="search-input" type="text" value="quest/assist" placeholder="跳转路由（默认 quest/assist）" />
+          <button id="saveNewRaidBtn" class="btn btn-sm btn-gold" style="white-space:nowrap;">保存</button>
+        </div>
+      </div>
+    ` : '';
+
     return `
       ${liveBanner}
       <div class="kpi-strip">
         <div class="kpi-cell"><div class="kpi-num ${st.daily > 0 ? 'warn' : 'ok'}">${st.daily}</div><div class="kpi-lbl">每日待办</div></div>
         <div class="kpi-cell"><div class="kpi-num ${st.weekly > 0 ? 'warn' : 'ok'}">${st.weekly}</div><div class="kpi-lbl">每周待办</div></div>
         <div class="kpi-cell"><div class="kpi-num ${st.monthly > 0 ? 'warn' : 'ok'}">${st.monthly}</div><div class="kpi-lbl">每月待办</div></div>
-        <div class="kpi-cell" style="cursor:pointer;" data-nav-route="quest/assist/unclaimed" title="点此直达未确认副本页"><div class="kpi-num ${st.raidDisplayCount > 0 ? 'warn' : 'ok'}">${st.raidDisplayCount}</div><div class="kpi-lbl">未确认副本↗</div></div>
+        <div class="kpi-cell" style="cursor:pointer;" data-nav-route="quest/assist/unclaimed" title="真实游戏内未确认结算的多人战（#quest/assist/unclaimed）"><div class="kpi-num ${st.unclaimedLive > 0 ? 'warn' : 'ok'}">${st.unclaimedLive}</div><div class="kpi-lbl">未确认副本↗</div></div>
       </div>
 
       <div class="ribbon">水滴（雫）与当期活动加成</div>
@@ -186,13 +223,23 @@
         </div>
       </div>
 
+      <div class="ribbon">每日副本自发追踪（猎金 / 六龙 / 自定义 · 04:00重置）</div>
+      <div class="box accent-gold">
+        ${dailyRaidsHtml}
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:7px;">
+          <span style="font-size:10.5px;color:var(--text-muted);">剩余未刷完：<strong>${st.pendingDailyRaids}</strong> 个副本</span>
+          <button id="toggleAddRaidBtn" class="btn btn-sm btn-gold">${showAddRaidForm ? '收起' : '+ 添加每日副本'}</button>
+        </div>
+        ${addRaidFormHtml}
+      </div>
+
       <div class="box">${eventsHtml}</div>
 
-      <div class="ribbon">日 / 周 / 月待办与未确认副本（距 04:00 剩 <span id="resetClock">${timeToJstReset()}</span>）</div>
+      <div class="ribbon">日 / 周 / 月宝晶石与沙盒待办（距 04:00 剩 <span id="resetClock">${timeToJstReset()}</span>）</div>
       <div class="box accent-cyan">
         ${tasksHtml}
         <div style="margin-top:8px;font-size:10.5px;color:var(--text-muted);">
-          说明：点右侧「直达↗」立刻让浏览器跳到对应游戏页；点左侧方框打勾即可手动销项。
+          说明：点右侧「直达↗」直接跳转对应游戏页；点左侧方框打勾即可销项。
         </div>
       </div>
 
@@ -598,17 +645,38 @@
     `;
   }
 
-  // ── 可点击的右上角红色「待确认明细抽屉」──
+  // ── 可点击的右上角红色「待确认明细抽屉」（严格区分：未确认副本 vs 每日自发副本 vs 日周月待办）──
   function openPendingDrawer() {
-    const entries = Object.entries(state.tasks || {});
-    const unconfirmed = entries.filter(([, t]) => !t.done);
-    const html = unconfirmed.length > 0
-      ? `
-        <div class="box dashed-gold" style="font-size:11px;color:var(--text-gold);">
-          下方列出当前全部 <strong>${unconfirmed.length} 项待确认事项</strong>（包括每日/每周/每月待办与未确认副本）。点「直达↗」立刻跳游戏页，点勾选框即可消掉红标！
+    const st = getStats();
+    const unconfirmedTasks = Object.entries(state.tasks || {}).filter(([, t]) => !t.done);
+    const unconfirmedRaids = (state.dailyRaids || []).filter(r => (r.done || 0) < (r.target || 1));
+
+    const html = `
+      <div class="box ${st.unclaimedLive > 0 ? 'warn-red' : 'accent-green'}" style="display:flex;justify-content:space-between;align-items:center;">
+        <div>
+          <strong>未确认副本（未領结算）：${st.unclaimedLive} 场</strong>
+          <div style="font-size:10px;color:var(--text-muted);">仅统计游戏内 #quest/assist/unclaimed 真实未确认战斗</div>
         </div>
+        <button class="btn btn-sm btn-gold" data-nav-route="quest/assist/unclaimed">去领结算↗</button>
+      </div>
+      ${unconfirmedRaids.length > 0 ? `
+        <div class="ribbon">未刷完的每日自发副本（${unconfirmedRaids.length} 个）</div>
         <div class="box">
-          ${unconfirmed.map(([id, t]) => `
+          ${unconfirmedRaids.map(r => `
+            <div class="task-row">
+              <span>${esc(r.name)}（${r.done}/${r.target}）</span>
+              <div style="display:flex;gap:4px;">
+                <button class="btn btn-sm" data-raid-delta="${esc(r.id)}" data-delta="1">+1</button>
+                <button class="btn btn-sm btn-gold" data-nav-route="${esc(r.route || 'quest/assist')}">直达↗</button>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      ` : ''}
+      ${unconfirmedTasks.length > 0 ? `
+        <div class="ribbon">未完成的日 / 周 / 月待办（${unconfirmedTasks.length} 项）</div>
+        <div class="box">
+          ${unconfirmedTasks.map(([id, t]) => `
             <div class="task-row">
               <div class="task-left" data-toggle-task="${esc(id)}">
                 <span class="task-check"></span>
@@ -621,9 +689,10 @@
             </div>
           `).join('')}
         </div>
-      `
-      : `<div class="box accent-green" style="text-align:center;color:#7af0b3;">今日全部待办与未确认副本已清空 ✓</div>`;
-    openDrawer(`待确认明细清单（共 ${unconfirmed.length} 项）`, html);
+      ` : ''}
+      ${st.total === 0 ? `<div class="box accent-green" style="text-align:center;color:#7af0b3;">全部待办、自发副本与未确认结算均已清空 ✓</div>` : ''}
+    `;
+    openDrawer(`待确认总览（共 ${st.total} 项）`, html);
   }
 
   // ── 长按材料浮层 —— 最值刷点 & 按真实仓库 Box 匹配配队 ──
@@ -802,6 +871,43 @@
         }
       });
     });
+
+    // 每日自定义自发副本追踪（+1 / -1 / 添加 / 删除）
+    root.querySelectorAll('[data-raid-delta]').forEach(el => {
+      el.addEventListener('click', async () => {
+        const res = await sendMsg({ type: 'UPDATE_DAILY_RAID', raidId: el.dataset.raidDelta, delta: Number(el.dataset.delta || 1) });
+        if (res.ok && res.state) {
+          state = res.state;
+          render();
+          if ($('#drawerOverlay').classList.contains('open')) openPendingDrawer();
+        }
+      });
+    });
+    root.querySelectorAll('[data-raid-del]').forEach(el => {
+      el.addEventListener('click', async () => {
+        const res = await sendMsg({ type: 'DELETE_DAILY_RAID', raidId: el.dataset.raidDel });
+        if (res.ok && res.state) { state = res.state; render(); }
+      });
+    });
+    const toggleAddRaid = root.querySelector('#toggleAddRaidBtn');
+    if (toggleAddRaid) {
+      toggleAddRaid.addEventListener('click', () => { showAddRaidForm = !showAddRaidForm; render(); });
+    }
+    const saveNewRaidBtn = root.querySelector('#saveNewRaidBtn');
+    if (saveNewRaidBtn) {
+      saveNewRaidBtn.addEventListener('click', async () => {
+        const name = ($('#newRaidName')?.value || '').trim();
+        const target = Number($('#newRaidTarget')?.value || 1);
+        const route = ($('#newRaidRoute')?.value || 'quest/assist').trim();
+        if (!name) return;
+        const res = await sendMsg({ type: 'ADD_DAILY_RAID', name, target, route });
+        if (res.ok && res.state) {
+          state = res.state;
+          showAddRaidForm = false;
+          render();
+        }
+      });
+    }
 
     root.querySelectorAll('[data-nav-route]').forEach(el => {
       el.addEventListener('click', async () => {
