@@ -720,11 +720,14 @@ window.GBF_NAV_CATALOG = {
   // 全面覆盖：主页菱形按钮、商店全部常驻宫格、商店底栏 4 标签、Contents 12 宫格（绝不碰限时活动横幅）
   uiImageAnchors: [
     // 全局菜单（Menu 展开页的全部 21 个按钮 — 100% 对应 GBF 真实 css/common/index.css 类名！）
-    { selector: '.btn-global-party, .btn-party, [data-href^="party/"]', hrefMatch: /^party(\/|$)/i, match: /btn_party|btn-global-party/i, zh: '编成', style: 'royal', svg: 'assets/ui_zh/btn_party.svg' },
-    { selector: '.btn-global-enhancement, .btn-enhance, [data-href^="enhancement"]', hrefMatch: /^enhancement(\/|$)/i, match: /btn_enhance|btn-global-enhancement/i, zh: '强化', style: 'teal', svg: 'assets/ui_zh/btn_list.svg' },
-    { selector: '.btn-global-coopraid, [data-href^="coopraid"]', hrefMatch: /^coopraid/i, match: /coopraid|btn-global-coopraid/i, zh: '共斗', style: 'royal', svg: 'assets/ui_zh/btn_coop.svg' },
-    { selector: '.btn-global-gacha, .btn-gacha, [data-href="gacha"], [data-href^="gacha/"]', hrefMatch: /^gacha(\/|$)/i, match: /btn_gacha|btn-global-gacha/i, zh: '抽卡', style: 'gold', svg: 'assets/ui_zh/btn_gacha.svg' },
-    { selector: '.btn-global-quest, .btn-quest, [data-href="quest"], [data-href^="quest/"]', hrefMatch: /^quest(\/|$)/i, match: /btn_quest|btn-global-quest/i, zh: '任务', style: 'crimson', svg: 'assets/ui_zh/btn_quest.svg' },
+    { selector: '.prt-global-party, .btn-global-party, .btn-party, .btn-footer-party, [data-href^="party/"]', hrefMatch: /^party(\/|$)/i, match: /btn_party|global-party|footer-party/i, zh: '编成', style: 'royal', svg: 'assets/ui_zh/btn_party.svg' },
+    { selector: '.prt-global-enhancement, .btn-global-enhancement, .btn-enhance, [data-href^="enhancement"]', hrefMatch: /^enhancement(\/|$)/i, match: /btn_enhance|global-enhancement/i, zh: '强化', style: 'teal', svg: 'assets/ui_zh/btn_list.svg' },
+    { selector: '.prt-global-coopraid, .btn-global-coopraid, [data-href^="coopraid"]', hrefMatch: /^coopraid/i, match: /coopraid|global-coopraid/i, zh: '共斗', style: 'royal', svg: 'assets/ui_zh/btn_coop.svg' },
+    { selector: '.prt-global-gacha, .btn-global-gacha, .btn-gacha, .btn-footer-gacha, [data-href="gacha"], [data-href^="gacha/"]', hrefMatch: /^gacha(\/|$)/i, match: /btn_gacha|global-gacha|footer-gacha/i, zh: '抽卡', style: 'gold', svg: 'assets/ui_zh/btn_gacha.svg' },
+    { selector: '.prt-global-quest, .btn-global-quest, .btn-quest, .btn-footer-quest, [data-href="quest"], [data-href^="quest/"]', hrefMatch: /^quest(\/|$)/i, match: /btn_quest|global-quest|footer-quest/i, zh: '任务', style: 'crimson', svg: 'assets/ui_zh/btn_quest.svg' },
+    { selector: '.btn-sub-main-trialbattle, [data-href*="trial"]', hrefMatch: /trial/i, match: /trial_battle|trialbattle/i, zh: '木桩测试', style: 'royal' },
+    { selector: '.btn-sub-main-sidestory, [data-href^="sidestory"]', hrefMatch: /^sidestory/i, match: /sidestory/i, zh: '支线故事', style: 'teal' },
+    { selector: '.btn-sub-main-arcarum, .btn-arcarum-banner, [data-href^="arcarum"], [data-href^="replicard"]', hrefMatch: /^(arcarum|replicard)/i, match: /arcarum|replicard/i, zh: '转世·沙盒', style: 'purple', svg: 'assets/ui_zh/btn_arcarum.svg' },
     { selector: '.txt-global-profile, [data-href^="profile"]', hrefMatch: /^profile/i, match: /txt-global-profile/i, zh: '个人资料', style: 'royal' },
     { selector: '.txt-global-archive, [data-href^="archive"]', hrefMatch: /^archive/i, match: /txt-global-archive/i, zh: '露莉亚笔记', style: 'royal' },
     { selector: '.txt-global-guild, .btn-link-guild, [data-href^="guild"]', hrefMatch: /^guild/i, match: /txt-global-guild|btn-link-guild/i, zh: '骑空团', style: 'royal' },

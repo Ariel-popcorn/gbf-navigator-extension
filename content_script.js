@@ -130,19 +130,22 @@
     return true;
   }
 
-  // 4. 高频常驻按钮原风中文角标 / 本地替图
-  function applyImageBadges() {
-    clearImageOverlays();
-    if (!settings.imageBadgeMode || settings.imageBadgeMode === 'off') return 0;
+  // 4. 高频常驻按钮原风中文角标 / 本地替图（增量挂载，绝不清空重绘导致闪烁或死循环！）
+  function applyImageBadges(forceRebuild = false) {
+    if (forceRebuild) clearImageOverlays();
+    if (!settings.imageBadgeMode || settings.imageBadgeMode === 'off') {
+      clearImageOverlays();
+      return 0;
+    }
     ensureNativeBadgeStyles();
 
-    let count = 0;
     const anchors = CAT.uiImageAnchors || [];
     const candidates = Array.from(document.querySelectorAll(
-      '[data-href], .btn-global-party, .btn-global-enhancement, .btn-global-coopraid, .btn-global-gacha, .btn-global-quest, .btn-global-sub-3, .btn-global-sub-4, .btn-global-setting, .btn-global-help, [class*="txt-global-"], .btn-banner, .btn-thumbnail, .btn-quest, .btn-party, .btn-list, .btn-enhance, .btn-gacha, .btn-shop, .btn-treasure-shop, .btn-archaic, .btn-arcarum-banner, .btn-coin-shop, .btn-stone-shop, .btn-present, .btn-link-guild'
+      '[data-href], .prt-global-party, .prt-global-enhancement, .prt-global-coopraid, .prt-global-gacha, .prt-global-quest, .btn-global-party, .btn-global-enhancement, .btn-global-coopraid, .btn-global-gacha, .btn-global-quest, .btn-sub-main-trialbattle, .btn-sub-main-sidestory, .btn-sub-main-arcarum, .btn-global-sub-3, .btn-global-sub-4, .btn-global-setting, .btn-global-help, [class*="txt-global-"], .btn-footer-party, .btn-footer-quest, .btn-footer-gacha, .btn-banner, .btn-banner-s, .btn-link-banner, .btn-thumbnail, .btn-quest, .btn-party, .btn-list, .btn-enhance, .btn-gacha, .btn-shop, .btn-treasure-shop, .btn-archaic, .btn-arcarum-banner, .btn-coin-shop, .btn-stone-shop, .btn-present, .btn-link-guild'
     ));
 
     for (const el of candidates) {
+      if (el.classList.contains('gbf-nav-has-badge') || el.closest('.gbf-nav-has-badge')) continue;
       const href = (el.getAttribute('data-href') || '').replace(/^#\/?/, '');
       const cls = String(el.className || '');
       const childImg = el.querySelector('img[src]');
@@ -158,7 +161,7 @@
           try { hitSel = el.matches(rule.selector); } catch {}
         }
         if (hitHref || hitSel || hitSignal) {
-          if (mountBadge(el, rule.zh, rule.style, rule.svg)) count++;
+          mountBadge(el, rule.zh, rule.style, rule.svg);
           break;
         }
       }
@@ -169,11 +172,11 @@
       const tabs = document.querySelectorAll('.prt-tab-button-wrapper .btn-tab-button, .btn-tab-button');
       const labels = CAT.shopExchangeTabs || [];
       tabs.forEach((tabEl, i) => {
-        if (labels[i] && mountBadge(tabEl, labels[i], 'teal', null)) count++;
+        if (labels[i]) mountBadge(tabEl, labels[i], 'teal', null);
       });
     }
 
-    return count;
+    return document.querySelectorAll('.gbf-nav-native-badge, .gbf-nav-local-img').length;
   }
 
   // 5. 静态 SSR 界面补翻 + 2025-2026 缺漏补翻（始终补全 BLHXFY 不翻译的静态菜单提示与 2026 新词）
@@ -551,18 +554,25 @@
     return found;
   }
 
-  function scheduleScan() {
+  let isApplyingBadges = false;
+  function scheduleScan(forceRebuild = false) {
+    if (isApplyingBadges) return;
     if (scanTimer) clearTimeout(scanTimer);
     scanTimer = setTimeout(() => {
-      const textTranslatedCount = applyTextTranslation(document.body);
-      const badgeAppliedCount = applyImageBadges();
-      renderGachaContextPopup();
-      renderExpeditionOverlay();
-      const domEvents = detectDomEvents();
-      const payload = { badgeAppliedCount, textTranslatedCount, contentUrl: location.href };
-      if (domEvents.length > 0) payload.liveEvents = domEvents;
-      chrome.runtime.sendMessage({ type: 'PASSIVE_OBSERVE', payload }).catch(() => {});
-    }, 240);
+      isApplyingBadges = true;
+      try {
+        const textTranslatedCount = applyTextTranslation(document.body);
+        const badgeAppliedCount = applyImageBadges(forceRebuild);
+        renderGachaContextPopup();
+        renderExpeditionOverlay();
+        const domEvents = detectDomEvents();
+        const payload = { badgeAppliedCount, textTranslatedCount, contentUrl: location.href };
+        if (domEvents.length > 0) payload.liveEvents = domEvents;
+        chrome.runtime.sendMessage({ type: 'PASSIVE_OBSERVE', payload }).catch(() => {});
+      } finally {
+        isApplyingBadges = false;
+      }
+    }, 220);
   }
 
   function init() {
@@ -606,9 +616,9 @@
       if (msg.type === 'SETTINGS_UPDATED' && msg.settings) {
         settings = { ...settings, ...msg.settings };
         removeGachaPopup();
-        scheduleScan();
+        scheduleScan(true);
       }
-      if (msg.type === 'FORCE_RESCAN') scheduleScan();
+      if (msg.type === 'FORCE_RESCAN') scheduleScan(true);
       if (msg.type === 'RUN_FULL_SYNC') {
         window.postMessage({ source: 'GBF_NAV_CMD', cmd: 'RUN_FULL_SYNC' }, '*');
       }

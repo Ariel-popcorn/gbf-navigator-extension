@@ -367,6 +367,48 @@
     return r;
   }
 
+  // 自动探测全量无筛选分页接口，确保一键遍历全部 28+ 页角色 / 武器 / 召唤，绝不要求玩家手动一页一页翻！
+  async function syncAllPages(kind, maxPages, reportFn, basePct, spanPct) {
+    const payloads = [
+      { path: `${kind}/list_without_filter_update`, body: { special_token: null, is_new: true, status: '', use_default: 1 } },
+      { path: `${kind}/list`, body: { special_token: null, is_new: true, status: '', use_default: 1 } },
+      { path: `${kind}/list`, body: { special_token: null, is_new: true, status: '', use_default: 0 } }
+    ];
+    let chosen = null;
+    let firstRes = null;
+    for (const cand of payloads) {
+      const r = await callGameApi(`${cand.path}/1`, 'POST', cand.body);
+      const arr = extractListArray(r.data);
+      if (r.ok && arr.length > 0) {
+        const lastP = Number(r.data?.last || 1);
+        if (!firstRes || lastP > Number(firstRes.data?.last || 1)) {
+          chosen = cand;
+          firstRes = r;
+        }
+        // 如果已经拿到多页全量（例如 5 页以上），直接锁定这个接口，不再重复探测
+        if (lastP >= 5) break;
+      }
+      await sleep(160);
+    }
+    if (!chosen || !firstRes) return 0;
+
+    const countKey = kind === 'npc' ? 'chars' : kind === 'weapon' ? 'weapons' : 'summons';
+    let totalCount = firstRes.counts?.[countKey] || extractListArray(firstRes.data).length;
+    const totalPages = Math.min(Number(firstRes.data?.last || 1), maxPages);
+    reportFn(1, totalPages, totalCount, basePct);
+
+    for (let p = 2; p <= totalPages; p++) {
+      await sleep(150);
+      const r = await callGameApi(`${chosen.path}/${p}`, 'POST', chosen.body);
+      const arr = extractListArray(r.data);
+      if (!r.ok || !arr || arr.length === 0) break;
+      totalCount += (r.counts?.[countKey] || arr.length);
+      const pct = Math.min(98, Math.round(basePct + (spanPct * p) / Math.max(1, totalPages)));
+      reportFn(p, totalPages, totalCount, pct);
+    }
+    return totalCount;
+  }
+
   let syncRunning = false;
   async function runUserTriggeredFullSync() {
     if (syncRunning) return;
@@ -375,25 +417,24 @@
     const totals = { chars: 0, weapons: 0, summons: 0, items: 0 };
 
     try {
-      report('① 读取宝晶石、当期活动与精确结束时间...', 12);
+      report('① 读取宝晶石、当期活动与精确结束时间...', 6);
       await callGameApi('shop/point_list', 'GET');
-      await sleep(260);
+      await sleep(200);
       const mp = await callGameApi('mypage/content', 'GET');
-      await sleep(260);
+      await sleep(200);
       await callGameApi('quest/content/index', 'GET');
-      await sleep(260);
-      // 自动向已发现的真实活动首页请求一次，拿到官方開催期間（精确起止时间与剩余天数）！
+      await sleep(200);
       const mpEvs = mp?.data?.data ? parseEventsFromHtml(mp.data.data) : [];
       for (const ev of mpEvs.slice(0, 3)) {
         if (!ev.endMs && /^event\//i.test(ev.route)) {
           const slug = ev.route.replace(/^event\//i, '');
           let r1 = await callGameApi(`${slug}/top/content/index`, 'GET');
-          if (!r1.ok) { await sleep(200); await callGameApi(`${slug}/top/content/newindex`, 'GET'); }
-          await sleep(220);
+          if (!r1.ok) { await sleep(180); await callGameApi(`${slug}/top/content/newindex`, 'GET'); }
+          await sleep(180);
         }
       }
 
-      report('② 读取 FFJ / JGJ / 黑钢 / 玉髓 / 青纸 / 沙漏 / 金月...', 30);
+      report('② 读取 FFJ / JGJ / 黑钢 / 玉髓 / 青纸 / 沙漏 / 金月...', 16);
       for (const ep of [
         'item/recovery_and_evolution_list_by_filter_mode',
         'item/article_list_by_filter_mode',
@@ -401,51 +442,32 @@
       ]) {
         const r = await callItemEndpoint(ep);
         totals.items += (r.counts?.items || 0);
-        await sleep(300);
+        await sleep(220);
       }
 
-      report('③ 读取背包角色列表（POST npc/list）...', 46);
-      const listPayload = { special_token: null, is_new: true, status: '', use_default: 0 };
-      for (let p = 1; p <= 15; p++) {
-        let r = await callGameApi(`npc/list/${p}`, 'POST', listPayload);
-        if (!r.ok || extractListArray(r.data).length === 0) {
-          r = await callGameApi(`npc/list/${p}/1`, 'GET');
-        }
-        const arr = extractListArray(r.data);
-        if (!r.ok || !arr || arr.length === 0) break;
-        totals.chars += (r.counts?.chars || arr.length);
-        const last = Number(r.data?.last || 0);
-        if (last && p >= last) break;
-        await sleep(260);
-      }
+      report('③ 自动遍历全部背包角色（全页自动翻页）...', 26);
+      totals.chars = await syncAllPages(
+        'npc', 60,
+        (p, last, cnt, pct) => report(`③ 自动遍历角色：第 ${p}/${last} 页（已录 ${cnt} 名）`, pct),
+        26, 26
+      );
 
-      report('④ 读取背包武器与召唤石（POST weapon/list & summon/list）...', 66);
-      for (let p = 1; p <= 10; p++) {
-        let r = await callGameApi(`weapon/list/${p}`, 'POST', listPayload);
-        if (!r.ok || extractListArray(r.data).length === 0) {
-          r = await callGameApi(`weapon/list/${p}/1`, 'GET');
-        }
-        const arr = extractListArray(r.data);
-        if (!r.ok || !arr || arr.length === 0) break;
-        totals.weapons += (r.counts?.weapons || 0);
-        const last = Number(r.data?.last || 0);
-        if (last && p >= last) break;
-        await sleep(260);
-      }
-      for (let p = 1; p <= 8; p++) {
-        let r = await callGameApi(`summon/list/${p}`, 'POST', listPayload);
-        if (!r.ok || extractListArray(r.data).length === 0) {
-          r = await callGameApi(`summon/list/${p}/1`, 'GET');
-        }
-        const arr = extractListArray(r.data);
-        if (!r.ok || !arr || arr.length === 0) break;
-        totals.summons += (r.counts?.summons || 0);
-        const last = Number(r.data?.last || 0);
-        if (last && p >= last) break;
-        await sleep(260);
-      }
+      report('④ 自动遍历全部背包武器（全页自动翻页）...', 54);
+      totals.weapons += await syncAllPages(
+        'weapon', 50,
+        (p, last, cnt, pct) => report(`④ 自动遍历背包武器：第 ${p}/${last} 页（已录 ${cnt} 把）`, pct),
+        54, 16
+      );
 
-      report('⑤ 读取真实已开通仓库（武器仓 + 召唤仓）...', 84);
+      report('⑤ 自动遍历全部背包召唤石...', 70);
+      totals.summons += await syncAllPages(
+        'summon', 30,
+        (p, last, cnt, pct) => report(`⑤ 自动遍历背包召唤：第 ${p}/${last} 页（已录 ${cnt} 个）`, pct),
+        70, 8
+      );
+
+      report('⑥ 自动遍历全部已开通仓库（武器仓 + 召唤仓）...', 80);
+      const listPayload = { special_token: null, is_new: true, status: '', use_default: 1 };
       const wcMeta = await callGameApi('container/containers/weapon', 'GET');
       const wCids = extractListArray(wcMeta.data).map(c => c.id).filter(Boolean);
       for (const cid of (wCids.length ? wCids : [1, 2, 3, 4, 5, 6])) {
@@ -453,15 +475,16 @@
         if (!wR.ok || extractListArray(wR.data).length === 0) wR = await callGameApi(`container/weapon_list/${cid}/1`, 'GET');
         if (wR.ok && extractListArray(wR.data).length > 0) {
           totals.weapons += (wR.counts?.weapons || 0);
-          const wLast = Math.min(Number(wR.data?.last || 1), 8);
+          const wLast = Math.min(Number(wR.data?.last || 1), 25);
           for (let p = 2; p <= wLast; p++) {
-            await sleep(240);
+            await sleep(150);
             let wr2 = await callGameApi(`container/weapon_list/${cid}/${p}`, 'POST', listPayload);
             if (!wr2.ok || extractListArray(wr2.data).length === 0) wr2 = await callGameApi(`container/weapon_list/${cid}/${p}`, 'GET');
             totals.weapons += (wr2.counts?.weapons || 0);
           }
+          report(`⑥ 已遍历武器仓库 #${cid}（共 ${wLast} 页 · 累计武器 ${totals.weapons}）`, 88);
         }
-        await sleep(240);
+        await sleep(160);
       }
 
       const scMeta = await callGameApi('container/containers/summon', 'GET');
@@ -471,15 +494,16 @@
         if (!sR.ok || extractListArray(sR.data).length === 0) sR = await callGameApi(`container/summon_list/${cid}/1`, 'GET');
         if (sR.ok && extractListArray(sR.data).length > 0) {
           totals.summons += (sR.counts?.summons || 0);
-          const sLast = Math.min(Number(sR.data?.last || 1), 8);
+          const sLast = Math.min(Number(sR.data?.last || 1), 25);
           for (let p = 2; p <= sLast; p++) {
-            await sleep(240);
+            await sleep(150);
             let sr2 = await callGameApi(`container/summon_list/${cid}/${p}`, 'POST', listPayload);
             if (!sr2.ok || extractListArray(sr2.data).length === 0) sr2 = await callGameApi(`container/summon_list/${cid}/${p}`, 'GET');
             totals.summons += (sr2.counts?.summons || 0);
           }
+          report(`⑥ 已遍历召唤仓库 #${cid}（共 ${sLast} 页 · 累计召唤 ${totals.summons}）`, 95);
         }
-        await sleep(240);
+        await sleep(160);
       }
 
       const missing = [];
