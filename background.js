@@ -579,7 +579,26 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         if (typeof p.contentUrl === 'string' && p.contentUrl) s.contentInjectedUrl = p.contentUrl;
         if (typeof p.badgeAppliedCount === 'number') s.lastBadgeAppliedCount = p.badgeAppliedCount;
         if (typeof p.textTranslatedCount === 'number' && p.textTranslatedCount > 0) s.lastTextTranslatedCount = p.textTranslatedCount;
-        if (p.syncProgress) s.syncProgress = p.syncProgress;
+        if (p.syncProgress) {
+          if (p.syncProgress.doneWithDedupe) {
+            const cCnt = Object.keys(s.inventory.chars || {}).length;
+            const allW = Object.values(s.inventory.weapons || {});
+            const bagW = allW.filter(w => !w.loc || w.loc === '背包').length;
+            const stashW = allW.length - bagW;
+            const allS = Object.values(s.inventory.summons || {});
+            const bagS = allS.filter(sm => !sm.loc || sm.loc === '背包').length;
+            const stashS = allS.length - bagS;
+            const mCnt = Object.keys(s.inventory.materials || {}).length;
+            const note = p.syncProgress.missingNote ? `（${p.syncProgress.missingNote}）` : '';
+            s.syncProgress = {
+              running: false,
+              pct: 100,
+              step: `✓ 同步完成（与上方完全一致）：角色 ${cCnt}｜武器 ${bagW}包+${stashW}仓｜召唤 ${bagS}包+${stashS}仓｜素材 ${mCnt}${note}`
+            };
+          } else {
+            s.syncProgress = p.syncProgress;
+          }
+        }
         if (typeof p.playerRank === 'number' && p.playerRank > 0) { s.playerRank = p.playerRank; s.hasLiveGameData = true; }
         if (typeof p.crystals === 'number') { s.crystals = p.crystals; s.hasLiveGameData = true; }
         if (typeof p.sandboxAap === 'number') {

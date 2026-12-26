@@ -284,9 +284,9 @@
       }
     }
 
-    // 4. 背包 + 仓库武器
-    if (/\/(?:rest\/)?(?:weapon\/list|list\/weapon|party\/weapon|party\/deck|container\/weapon)/i.test(url)) {
-      const stashMatch = url.match(/container\/weapon[^/]*\/(\d+)/i);
+    // 4. 背包 + 仓库武器（覆盖 weapon/list、weapon/container_list、container/weapon_list、party/deck）
+    if (/\/(?:rest\/)?(?:weapon\/|list\/weapon|party\/weapon|party\/deck|container\/)/i.test(url)) {
+      const stashMatch = url.match(/(?:container_list|container\/weapon[^/]*|list_container|container\/list\/weapon)\/(\d+)/i);
       const loc = stashMatch ? `仓库${stashMatch[1]}` : (url.includes('container') ? '仓库' : '背包');
       const sources = [...extractListArray(data)];
       if (data?.deck?.pc?.weapons && typeof data.deck.pc.weapons === 'object') sources.push(...Object.values(data.deck.pc.weapons));
@@ -294,9 +294,9 @@
       if (items.length > 0) { counts.weapons = items.length; emit({ capturedWeapons: items }); }
     }
 
-    // 5. 背包 + 仓库召唤石
-    if (/\/(?:rest\/)?(?:summon\/list|list\/summon|party\/summon|party\/deck|container\/summon)/i.test(url)) {
-      const stashMatch = url.match(/container\/summon[^/]*\/(\d+)/i);
+    // 5. 背包 + 仓库召唤石（覆盖 summon/list、summon/container_list、container/summon_list、party/deck）
+    if (/\/(?:rest\/)?(?:summon\/|list\/summon|party\/summon|party\/deck|container\/)/i.test(url)) {
+      const stashMatch = url.match(/(?:container_list|container\/summon[^/]*|list_container|container\/list\/summon)\/(\d+)/i);
       const loc = stashMatch ? `仓库${stashMatch[1]}` : (url.includes('container') ? '仓库' : '背包');
       const sources = [...extractListArray(data)];
       if (data?.deck?.pc?.summons && typeof data.deck.pc.summons === 'object') sources.push(...Object.values(data.deck.pc.summons));
@@ -466,54 +466,80 @@
         70, 8
       );
 
-      report('⑥ 自动遍历全部已开通仓库（武器仓 + 召唤仓）...', 80);
-      const listPayload = { special_token: null, is_new: true, status: '', use_default: 1 };
-      const wcMeta = await callGameApi('container/containers/weapon', 'GET');
-      const wCids = extractListArray(wcMeta.data).map(c => c.id).filter(Boolean);
-      for (const cid of (wCids.length ? wCids : [1, 2, 3, 4, 5, 6])) {
-        let wR = await callGameApi(`container/weapon_list/${cid}/1`, 'POST', listPayload);
-        if (!wR.ok || extractListArray(wR.data).length === 0) wR = await callGameApi(`container/weapon_list/${cid}/1`, 'GET');
-        if (wR.ok && extractListArray(wR.data).length > 0) {
-          totals.weapons += (wR.counts?.weapons || 0);
-          const wLast = Math.min(Number(wR.data?.last || 1), 25);
-          for (let p = 2; p <= wLast; p++) {
-            await sleep(150);
-            let wr2 = await callGameApi(`container/weapon_list/${cid}/${p}`, 'POST', listPayload);
-            if (!wr2.ok || extractListArray(wr2.data).length === 0) wr2 = await callGameApi(`container/weapon_list/${cid}/${p}`, 'GET');
-            totals.weapons += (wr2.counts?.weapons || 0);
-          }
-          report(`⑥ 已遍历武器仓库 #${cid}（共 ${wLast} 页 · 累计武器 ${totals.weapons}）`, 88);
-        }
-        await sleep(160);
-      }
+      report('⑥ 自动探测并遍历全部已开通仓库（武器仓 + 召唤仓）...', 80);
+      const syncStashKind = async (kind, basePct, spanPct) => {
+        const countKey = kind === 'weapon' ? 'weapons' : 'summons';
+        const meta = await callGameApi(`container/containers/${kind}`, 'GET');
+        const cids = extractListArray(meta.data)
+          .filter(c => c && c.id && (c.number == null || Number(c.number) > 0))
+          .map(c => c.id);
+        const targetCids = cids.length > 0 ? cids : [1, 2, 3, 4, 5, 6];
+        const routeBuilders = [
+          (cid, p) => ({ url: `${kind}/container_list/${cid}/${p}`, method: 'POST' }),
+          (cid, p) => ({ url: `container/${kind}_list/${cid}/${p}`, method: 'POST' }),
+          (cid, p) => ({ url: `${kind}/list_container/${cid}/${p}`, method: 'POST' }),
+          (cid, p) => ({ url: `container/list/${kind}/${cid}/${p}`, method: 'POST' }),
+          (cid, p) => ({ url: `${kind}/container_list/${cid}/${p}`, method: 'GET' }),
+          (cid, p) => ({ url: `container/${kind}_list/${cid}/${p}`, method: 'GET' })
+        ];
+        let lockedBuilder = null;
+        let stashTotal = 0;
 
-      const scMeta = await callGameApi('container/containers/summon', 'GET');
-      const sCids = extractListArray(scMeta.data).map(c => c.id).filter(Boolean);
-      for (const cid of (sCids.length ? sCids : [1, 2, 3, 4, 5, 6])) {
-        let sR = await callGameApi(`container/summon_list/${cid}/1`, 'POST', listPayload);
-        if (!sR.ok || extractListArray(sR.data).length === 0) sR = await callGameApi(`container/summon_list/${cid}/1`, 'GET');
-        if (sR.ok && extractListArray(sR.data).length > 0) {
-          totals.summons += (sR.counts?.summons || 0);
-          const sLast = Math.min(Number(sR.data?.last || 1), 25);
-          for (let p = 2; p <= sLast; p++) {
-            await sleep(150);
-            let sr2 = await callGameApi(`container/summon_list/${cid}/${p}`, 'POST', listPayload);
-            if (!sr2.ok || extractListArray(sr2.data).length === 0) sr2 = await callGameApi(`container/summon_list/${cid}/${p}`, 'GET');
-            totals.summons += (sr2.counts?.summons || 0);
+        for (let ci = 0; ci < targetCids.length; ci++) {
+          const cid = targetCids[ci];
+          const payload = { special_token: null, is_new: true, status: '', use_default: 1, container_id: Number(cid) };
+          let firstR = null;
+          if (lockedBuilder) {
+            const spec = lockedBuilder(cid, 1);
+            firstR = await callGameApi(spec.url, spec.method, spec.method === 'POST' ? payload : null);
+          } else {
+            for (const b of routeBuilders) {
+              const spec = b(cid, 1);
+              const r = await callGameApi(spec.url, spec.method, spec.method === 'POST' ? payload : null);
+              if (r.ok && (r.counts?.[countKey] || 0) > 0) {
+                lockedBuilder = b;
+                firstR = r;
+                break;
+              }
+              await sleep(120);
+            }
           }
-          report(`⑥ 已遍历召唤仓库 #${cid}（共 ${sLast} 页 · 累计召唤 ${totals.summons}）`, 95);
+          if (firstR && firstR.ok && (firstR.counts?.[countKey] || 0) > 0) {
+            stashTotal += firstR.counts[countKey];
+            const lastP = Math.min(Number(firstR.data?.last || 1), 25);
+            for (let p = 2; p <= lastP; p++) {
+              await sleep(150);
+              const spec = lockedBuilder(cid, p);
+              const r2 = await callGameApi(spec.url, spec.method, spec.method === 'POST' ? payload : null);
+              if (!r2.ok || (r2.counts?.[countKey] || 0) === 0) break;
+              stashTotal += r2.counts[countKey];
+            }
+            const pct = Math.min(98, Math.round(basePct + (spanPct * (ci + 1)) / targetCids.length));
+            report(`⑥ 已遍历${kind === 'weapon' ? '武器' : '召唤'}仓库 #${cid}（共 ${lastP} 页）`, pct);
+          }
+          await sleep(140);
         }
-        await sleep(160);
-      }
+        return stashTotal;
+      };
+
+      const stashW = await syncStashKind('weapon', 80, 10);
+      totals.weapons += stashW;
+      const stashS = await syncStashKind('summon', 90, 8);
+      totals.summons += stashS;
 
       const missing = [];
       if (totals.chars === 0) missing.push('角色(/#list)');
       if (totals.items === 0) missing.push('稀有素材(/#item)');
+      if (stashW === 0 && stashS === 0) missing.push('仓库(/#container)');
 
-      const summary = missing.length === 0
-        ? `✓ 同步成功：角色 ${totals.chars}｜武器 ${totals.weapons}｜召唤 ${totals.summons}｜道具 ${totals.items}`
-        : `已抓 角色 ${totals.chars} / 武器 ${totals.weapons} / 召唤 ${totals.summons} / 道具 ${totals.items}；${missing.join('、')} 被服务端限流/需手动点一次对应页自动捕获`;
-      emit({ syncProgress: { running: false, step: summary, pct: 100 } });
+      emit({
+        syncProgress: {
+          running: false,
+          pct: 100,
+          doneWithDedupe: true,
+          missingNote: missing.length > 0 ? `未读到：${missing.join('、')}（可点上方对应快捷入口进游戏浏览一次补采）` : ''
+        }
+      });
     } catch (err) {
       emit({ syncProgress: { running: false, step: `同步中断：${err?.message || '请确认游戏已登录并刷新页面'}`, pct: 0 } });
     } finally {

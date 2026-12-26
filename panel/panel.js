@@ -652,22 +652,52 @@
       else if (invLocFilter === 'stash') rows = rows.filter(r => r.loc && r.loc.includes('仓库'));
       if (invElement !== 'all') rows = rows.filter(r => r.el === invElement);
       if (q) rows = rows.filter(r => `${resolveZhName('weapon', r.id, r.name)} ${r.name} ${r.id} ${r.loc || ''}`.toLowerCase().includes(q));
-      listHtml = rows.length > 0
-        ? rows.slice(0, 80).map(w => {
-            const icon = gbfCdnIcon('weapon', w.id);
-            const zhName = resolveZhName('weapon', w.id, w.name);
+
+      // 按武器种类（masterId）聚合统计总数量、背包/仓库分布与突破等级概况，点击任意一种武器弹出各突破星级明细！
+      const grouped = new Map();
+      for (const w of rows) {
+        if (!grouped.has(w.id)) {
+          grouped.set(w.id, {
+            id: w.id,
+            zhName: resolveZhName('weapon', w.id, w.name),
+            origName: w.name,
+            el: w.el,
+            items: [],
+            bagCnt: 0,
+            stashCnt: 0,
+            maxUncap: 0,
+            maxLv: 0
+          });
+        }
+        const g = grouped.get(w.id);
+        g.items.push(w);
+        if (!w.loc || w.loc === '背包') g.bagCnt++; else g.stashCnt++;
+        g.maxUncap = Math.max(g.maxUncap, Number(w.uncap || 0));
+        g.maxLv = Math.max(g.maxLv, Number(w.level || 0));
+      }
+      const species = Array.from(grouped.values()).sort((a, b) => b.items.length - a.items.length || b.maxUncap - a.maxUncap || b.maxLv - a.maxLv);
+
+      listHtml = species.length > 0
+        ? `<div style="font-size:10px;color:var(--text-muted);padding:2px 2px 4px;">共 ${species.length} 种 / ${rows.length} 把 · <strong>点击任意一种武器查看 0★~5★ 突破数量明细</strong></div>` +
+          species.slice(0, 100).map(g => {
+            const icon = gbfCdnIcon('weapon_m', g.id);
+            const locText = g.stashCnt > 0 ? `背包 ${g.bagCnt} · 仓库 ${g.stashCnt}` : `背包 ${g.bagCnt}`;
             return `
-              <div class="inv-row">
-                <img class="inv-thumb" src="${icon}" onerror="this.src='${assetUrl('assets/icon-48.png')}'" alt="" />
-                <div style="flex:1;">
-                  <div>${dynamicHoverSpan({ kind: '武器', id: w.id, name: zhName, sub: `${w.loc || '背包'} · Lv${w.level} · SLv${w.skillLevel} · ${w.uncap}★`, desc: w.name !== zhName ? w.name : `武器ID: ${w.id}`, icon })}</div>
-                  <div style="font-size:10px;color:var(--text-muted);">[${esc(w.loc || '背包')}] Lv${w.level} ｜ SLv${w.skillLevel} ｜ ${w.uncap}★</div>
+              <div class="inv-row is-clickable" data-species-kind="weapon" data-species-id="${esc(g.id)}" title="点击查看该武器的各突破等级（0★~5★）与位置明细">
+                <img class="inv-thumb-wide" src="${icon}" onerror="this.src='${assetUrl('assets/icon-48.png')}'" alt="" />
+                <div style="flex:1;min-width:0;">
+                  <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${dynamicHoverSpan({ kind: '武器', id: g.id, name: g.zhName, sub: `共 ${g.items.length} 把 · ${locText} · 最高 ${g.maxUncap}★ Lv${g.maxLv}`, desc: g.origName !== g.zhName ? g.origName : `武器ID: ${g.id}`, icon })}</div>
+                  <div style="font-size:10px;color:var(--text-muted);">${locText} ｜ 最高 ${g.maxUncap}★ Lv${g.maxLv}</div>
+                </div>
+                <div style="display:flex;align-items:center;gap:4px;">
+                  <span class="inv-count-pill">×${g.items.length}</span>
+                  <span style="color:var(--text-gold);font-size:10px;">明细▸</span>
                 </div>
               </div>
             `;
           }).join('')
         : `<div class="box dashed-gold" style="text-align:center;font-size:11px;">
-             尚未读取到武器（背包 + 仓库）。点上方 <strong>[⚡ 一键读取仓库]</strong> 或进游戏武器页自动同步！
+             尚未读取到武器（背包 + 仓库）。点上方 <strong>[⚡ 一键读取]</strong> 或进游戏仓库页自动同步！
            </div>`;
     } else if (invSubTab === 'summons') {
       let rows = Object.values(inv.summons || {});
@@ -675,22 +705,52 @@
       else if (invLocFilter === 'stash') rows = rows.filter(r => r.loc && r.loc.includes('仓库'));
       if (invElement !== 'all') rows = rows.filter(r => r.el === invElement);
       if (q) rows = rows.filter(r => `${resolveZhName('summon', r.id, r.name)} ${r.name} ${r.id} ${r.loc || ''}`.toLowerCase().includes(q));
-      listHtml = rows.length > 0
-        ? rows.slice(0, 80).map(sm => {
-            const icon = gbfCdnIcon('summon', sm.id);
-            const zhName = resolveZhName('summon', sm.id, sm.name);
+
+      // 按召唤石种类（masterId）聚合统计总数量与突破等级，点击任意一种召唤石弹出 0★~5★ 数量明细！
+      const grouped = new Map();
+      for (const sm of rows) {
+        if (!grouped.has(sm.id)) {
+          grouped.set(sm.id, {
+            id: sm.id,
+            zhName: resolveZhName('summon', sm.id, sm.name),
+            origName: sm.name,
+            el: sm.el,
+            items: [],
+            bagCnt: 0,
+            stashCnt: 0,
+            maxUncap: 0,
+            maxLv: 0
+          });
+        }
+        const g = grouped.get(sm.id);
+        g.items.push(sm);
+        if (!sm.loc || sm.loc === '背包') g.bagCnt++; else g.stashCnt++;
+        g.maxUncap = Math.max(g.maxUncap, Number(sm.uncap || 0));
+        g.maxLv = Math.max(g.maxLv, Number(sm.level || 0));
+      }
+      const species = Array.from(grouped.values()).sort((a, b) => b.items.length - a.items.length || b.maxUncap - a.maxUncap || b.maxLv - a.maxLv);
+
+      listHtml = species.length > 0
+        ? `<div style="font-size:10px;color:var(--text-muted);padding:2px 2px 4px;">共 ${species.length} 种 / ${rows.length} 个 · <strong>点击任意一种召唤石查看 0★~5★ 突破数量明细</strong></div>` +
+          species.slice(0, 100).map(g => {
+            const icon = gbfCdnIcon('summon', g.id);
+            const locText = g.stashCnt > 0 ? `背包 ${g.bagCnt} · 仓库 ${g.stashCnt}` : `背包 ${g.bagCnt}`;
             return `
-              <div class="inv-row">
-                <img class="inv-thumb" src="${icon}" onerror="this.src='${assetUrl('assets/icon-48.png')}'" alt="" />
-                <div style="flex:1;">
-                  <div>${dynamicHoverSpan({ kind: '召唤石', id: sm.id, name: zhName, sub: `${sm.loc || '背包'} · Lv${sm.level} · ${sm.uncap}★`, desc: sm.name !== zhName ? sm.name : `召唤ID: ${sm.id}`, icon })}</div>
-                  <div style="font-size:10px;color:var(--text-muted);">[${esc(sm.loc || '背包')}] Lv${sm.level} ｜ ${sm.uncap}★</div>
+              <div class="inv-row is-clickable" data-species-kind="summon" data-species-id="${esc(g.id)}" title="点击查看该召唤石的各突破等级（0★~5★）与位置明细">
+                <img class="inv-thumb-wide" src="${icon}" onerror="this.src='${assetUrl('assets/icon-48.png')}'" alt="" />
+                <div style="flex:1;min-width:0;">
+                  <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${dynamicHoverSpan({ kind: '召唤石', id: g.id, name: g.zhName, sub: `共 ${g.items.length} 个 · ${locText} · 最高 ${g.maxUncap}★ Lv${g.maxLv}`, desc: g.origName !== g.zhName ? g.origName : `召唤ID: ${g.id}`, icon })}</div>
+                  <div style="font-size:10px;color:var(--text-muted);">${locText} ｜ 最高 ${g.maxUncap}★ Lv${g.maxLv}</div>
+                </div>
+                <div style="display:flex;align-items:center;gap:4px;">
+                  <span class="inv-count-pill">×${g.items.length}</span>
+                  <span style="color:var(--text-gold);font-size:10px;">明细▸</span>
                 </div>
               </div>
             `;
           }).join('')
         : `<div class="box dashed-gold" style="text-align:center;font-size:11px;">
-             尚未读取到召唤石（背包 + 仓库）。点上方 <strong>[⚡ 一键读取仓库]</strong> 或进游戏召唤页自动同步！
+             尚未读取到召唤石（背包 + 仓库）。点上方 <strong>[⚡ 一键读取]</strong> 或进游戏仓库页自动同步！
            </div>`;
     } else if (invSubTab === 'materials') {
       let rows = Object.values(inv.materials || {});
@@ -901,8 +961,9 @@
           </button>
         </div>
         <div style="display:flex;gap:5px;margin-top:5px;">
-          <button class="btn btn-sm" style="flex:1;" data-nav-route="list">进角色页 /#list 补采↗</button>
-          <button class="btn btn-sm" style="flex:1;" data-nav-route="item">进道具页 /#item 补采↗</button>
+          <button class="btn btn-sm" style="flex:1;" data-nav-route="list">角色/背包 /#list↗</button>
+          <button class="btn btn-sm" style="flex:1;" data-nav-route="container">仓库 /#container↗</button>
+          <button class="btn btn-sm" style="flex:1;" data-nav-route="item">道具 /#item↗</button>
         </div>
         ${sp.step ? `<div style="margin-top:5px;font-size:10px;color:var(--text-gold);">${esc(sp.step)}</div>` : ''}
       </div>
@@ -1169,6 +1230,88 @@
     }
   }
 
+  // ── 点击任意一种武器或召唤石 → 弹出「各突破等级（0★~5★）与仓库/背包数量明细」抽屉 ──
+  function openSpeciesBreakdownDrawer(kind, masterId) {
+    const inv = state.inventory || { weapons: {}, summons: {} };
+    const pool = Object.values(kind === 'weapon' ? (inv.weapons || {}) : (inv.summons || {}))
+      .filter(x => String(x.id) === String(masterId));
+    if (pool.length === 0) return;
+
+    const unit = kind === 'weapon' ? '把' : '个';
+    const zhName = resolveZhName(kind, masterId, pool[0].name);
+    const origName = pool[0].name || '';
+    const icon = kind === 'weapon' ? gbfCdnIcon('weapon_m', masterId) : gbfCdnIcon('summon', masterId);
+
+    // 1. 按突破星级统计（从高到低：6★ / 5★ / 4★ / 3★ / 2★ / 1★ / 0★）
+    const uncapLabels = {
+      6: '6★（限界超越 / 极突）',
+      5: '5★（终突Ⅱ / 满超越）',
+      4: '4★（终突 / 满突）',
+      3: '3★（3突）',
+      2: '2★（2突）',
+      1: '1★（1突）',
+      0: '0★（未突破 / 白板）'
+    };
+    const byUncap = new Map();
+    const byLoc = new Map();
+    for (const it of pool) {
+      const u = Number(it.uncap || 0);
+      byUncap.set(u, (byUncap.get(u) || 0) + 1);
+      const loc = it.loc || '背包';
+      byLoc.set(loc, (byLoc.get(loc) || 0) + 1);
+    }
+    const uncapEntries = Array.from(byUncap.entries()).sort((a, b) => b[0] - a[0]);
+    const locEntries = Array.from(byLoc.entries()).sort((a, b) => (a[0] === '背包' ? -1 : b[0] === '背包' ? 1 : a[0].localeCompare(b[0])));
+
+    const uncapRowsHtml = uncapEntries.map(([u, cnt]) => {
+      const pct = Math.round((cnt / pool.length) * 100);
+      const starStr = u > 0 ? '★'.repeat(Math.min(u, 6)) : '☆';
+      return `
+        <div class="uncap-bar-row">
+          <div style="flex:1;">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <span style="color:${u >= 4 ? '#7af0b3' : 'var(--text-gold)'};font-weight:700;">${starStr} ${uncapLabels[u] || `${u}★`}</span>
+              <strong style="color:#fff6df;">${cnt} ${unit}</strong>
+            </div>
+            <div class="vbar"><div class="vbar-fill" style="width:${pct}%;background:${u >= 4 ? '#38c780' : '#c8a252'};"></div></div>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    const locChipsHtml = locEntries.map(([loc, cnt]) =>
+      `<span class="inv-count-pill" style="border-color:var(--border-steel);color:#dce6f2;">${esc(loc)}：${cnt} ${unit}</span>`
+    ).join('');
+
+    const sortedCopies = [...pool].sort((a, b) => Number(b.uncap || 0) - Number(a.uncap || 0) || Number(b.level || 0) - Number(a.level || 0));
+    const copyRowsHtml = sortedCopies.map((it, idx) => `
+      <div class="task-row" style="font-size:11px;">
+        <span>#${idx + 1} · <strong style="color:var(--text-gold);">[${esc(it.loc || '背包')}]</strong></span>
+        <span>${Number(it.uncap || 0)}★ ｜ Lv${it.level || 1}${kind === 'weapon' ? ` ｜ SLv${it.skillLevel || 1}` : ''}</span>
+      </div>
+    `).join('');
+
+    openDrawer(`${zhName} · 突破等级明细（共 ${pool.length} ${unit}）`, `
+      <div class="box accent-gold" style="display:flex;gap:10px;align-items:center;">
+        <img src="${icon}" onerror="this.src='${assetUrl('assets/icon-48.png')}'" style="width:92px;aspect-ratio:7/4;object-fit:contain;border:1px solid var(--border-gold);background:#070b12;" alt="" />
+        <div style="flex:1;min-width:0;">
+          <div class="gbf-art" style="font-size:13.5px;">${esc(zhName)}</div>
+          ${origName && origName !== zhName ? `<div style="font-size:10.5px;color:var(--text-muted);">${esc(origName)}</div>` : ''}
+          <div style="font-size:11px;color:#7af0b3;margin-top:3px;font-weight:700;">总持有：${pool.length} ${unit}（ID: ${esc(masterId)}）</div>
+        </div>
+      </div>
+
+      <div class="ribbon">按突破等级统计（0★ ~ 5★）</div>
+      <div style="display:flex;flex-direction:column;gap:5px;">${uncapRowsHtml}</div>
+
+      <div class="ribbon">存放位置分布（背包 / 仓库）</div>
+      <div class="box" style="display:flex;flex-wrap:wrap;gap:6px;">${locChipsHtml}</div>
+
+      <div class="ribbon">逐件详细列表（共 ${pool.length} ${unit}）</div>
+      <div class="box">${copyRowsHtml}</div>
+    `);
+  }
+
   function openDrawer(title, bodyHtml) {
     $('#drawerTitle').textContent = title;
     $('#drawerBody').innerHTML = bodyHtml;
@@ -1385,6 +1528,12 @@
     }
     const ownedBtn = root.querySelector('#invOwnedFilterBtn');
     if (ownedBtn) ownedBtn.addEventListener('click', () => { invOnlyOwned = !invOnlyOwned; render(); });
+
+    root.querySelectorAll('[data-species-id]').forEach(row => {
+      row.addEventListener('click', () => {
+        openSpeciesBreakdownDrawer(row.dataset.speciesKind, row.dataset.speciesId);
+      });
+    });
 
     root.querySelectorAll('[data-manual-char]').forEach(btn => {
       btn.addEventListener('click', async () => {
