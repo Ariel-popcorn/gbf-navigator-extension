@@ -525,9 +525,9 @@
     if (!/^#\/?(mypage|quest|top|$)/i.test(hash)) return [];
     const found = [];
     const seen = new Set();
-    document.querySelectorAll('[data-href*="event/"], [data-href*="campaign"], .btn-event-banner, .prt-campaign-banners [data-href], .btn-mission-banner').forEach(el => {
+    document.querySelectorAll('[data-href*="event/"], .btn-event-banner, .btn-mission-banner').forEach(el => {
       const href = (el.getAttribute('data-href') || '').replace(/^#\/?/, '');
-      if (!href || seen.has(href)) return;
+      if (!href || seen.has(href) || /^(?:gacha\/|campaign\/prebuiltset|shop\/|present|news\/)/i.test(href)) return;
       seen.add(href);
       const img = el.querySelector('img');
       const alt = (img?.getAttribute('alt') || el.getAttribute('title') || el.textContent || '').replace(/\s+/g, ' ').trim();

@@ -127,31 +127,60 @@ function classifyZhEvent(title) {
   return '剧情活动';
 }
 
-function parseDatePoint(str, defaultYear, isEnd) {
-  const m = String(str || '').match(/(?:(20\d{2})[年/.-])?(\d{1,2})[月/.-](\d{1,2})日?(?:\s*(\d{1,2}):(\d{2}))?/);
-  if (!m) return null;
-  const y = m[1] ? Number(m[1]) : defaultYear;
-  const mo = Number(m[2]);
-  const d = Number(m[3]);
+function parseBjtTime(str, isEnd) {
+  const m = String(str || '').trim().match(/(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?(?:[\sT]+(\d{1,2}):(\d{2}))?/);
+  if (!m) return 0;
   const hh = m[4] != null ? Number(m[4]) : (isEnd ? 23 : 0);
   const mi = m[5] != null ? Number(m[5]) : (isEnd ? 59 : 0);
-  return { y, mo, d, ms: Date.UTC(y, mo - 1, d, hh - 9, mi, 0), hasYear: Boolean(m[1]) };
+  return Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), hh - 8, mi, 0);
 }
 
-function parseScheduleRange(rawText) {
-  const rx = /((?:20\d{2}[年/.-])?\d{1,2}[月/.-]\d{1,2}日?(?:\s*\d{1,2}:\d{2})?)\s*[~～\-—至]\s*((?:20\d{2}[年/.-])?\d{1,2}[月/.-]\d{1,2}日?(?:\s*\d{1,2}:\d{2})?)/;
-  const m = String(rawText || '').match(rx);
-  if (!m) return null;
-  const curYear = new Date().getUTCFullYear();
-  const p1 = parseDatePoint(m[1], curYear, false);
-  const p2 = parseDatePoint(m[2], p1 ? p1.y : curYear, true);
-  if (!p1 || !p2) return null;
-  let startMs = p1.ms;
-  let endMs = p2.ms;
-  if (endMs < startMs && !p2.hasYear) {
-    endMs = Date.UTC(p1.y + 1, p2.mo - 1, p2.d, 14, 59, 0);
+function fmtBjt(ms) {
+  const d = new Date(ms + 8 * 3600000);
+  return `${String(d.getUTCMonth() + 1).padStart(2, '0')}/${String(d.getUTCDate()).padStart(2, '0')} ${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
+}
+
+function cleanWikiVal(v) {
+  return String(v || '').replace(/<!--[\s\S]*?-->/g, '').replace(/\[\[(?:[^|\]]+\|)?([^\]]+)\]\]/g, '$1').replace(/<[^>]+>/g, '').trim();
+}
+
+function parseHuijiActivityTemplates(wikitext) {
+  const now = Date.now();
+  const out = [];
+  const seen = new Set();
+  const rx = /\{\{\s*活动列表[^\n|}]*([\s\S]*?)\}\}/g;
+  let m;
+  while ((m = rx.exec(wikitext || ''))) {
+    const fields = {};
+    for (const seg of m[1].split(/\|(?![^\[]*\]\])/)) {
+      const eq = seg.indexOf('=');
+      if (eq <= 0) continue;
+      fields[seg.slice(0, eq).trim().toLowerCase()] = cleanWikiVal(seg.slice(eq + 1));
+    }
+    const startMs = parseBjtTime(fields.start, false);
+    const endMs = parseBjtTime(fields.end, true);
+    if (!startMs || !endMs || now < startMs || now > endMs || (endMs - startMs) > 180 * 86400000) continue;
+    const name = fields.title || fields.page || fields.ph_text || fields.name || '';
+    if (!name || !/[\u4e00-\u9fa5]/.test(name)) continue;
+    const key = `${name}_${endMs}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const comment = fields.comment || '';
+    const pageTarget = fields.link || fields.page || fields.title || name;
+    out.push({
+      name: name.slice(0, 32),
+      comment: comment.slice(0, 28),
+      kind: classifyZhEvent(`${name} ${comment}`),
+      startMs,
+      endMs,
+      totalDays: Math.max(1, Math.round((endMs - startMs) / 86400000)),
+      schedule: `${fmtBjt(startMs)} ~ ${fmtBjt(endMs)}`,
+      sourceSite: '灰机中文 Wiki',
+      url: `https://gbf.huijiwiki.com/wiki/${encodeURIComponent(pageTarget.replace(/\s+/g, '_'))}`
+    });
   }
-  return { startMs, endMs, schedule: `${m[1].trim()} ~ ${m[2].trim()}` };
+  out.sort((a, b) => a.endMs - b.endMs);
+  return out.slice(0, 8);
 }
 
 // 严格过滤活动：仅保留灰机中文 Wiki 且当前正在进行中（startMs <= now <= endMs）
@@ -163,14 +192,19 @@ function sanitizeWikiEvents(list) {
     if (!ev.endMs || ev.endMs < now) return false;
     if (ev.startMs && ev.startMs > now) return false;
     return true;
-  }).slice(0, 6);
+  }).sort((a, b) => a.endMs - b.endMs).slice(0, 8);
 }
 
 function sanitizeLiveEvents(list) {
   const now = Date.now();
+  const seenName = new Set();
   return (Array.isArray(list) ? list : []).filter(ev => {
     if (!ev || !ev.name) return false;
+    if (/^(?:gacha\/|campaign\/prebuiltset|shop\/|present|news\/)/i.test(ev.route || '')) return false;
     if (ev.endMs && ev.endMs < now) return false;
+    const k = `${ev.kind}_${ev.route || ev.name}`;
+    if (seenName.has(k)) return false;
+    seenName.add(k);
     return true;
   }).slice(0, 6);
 }
@@ -262,56 +296,36 @@ async function navigateGameTab(hashRoute) {
   return { ok: false, reason: '未检测到打开的 GBF 游戏窗口' };
 }
 
-// 自动尝试同步灰机中文 Wiki（仅收录中文名 + 当前正在进行中的活动！）
+// 自动尝试通过灰机中文 Wiki MediaWiki API 读取《活动/2026》精确 {{活动列表}} 起止时间
 async function autoSyncChineseWikiEvents() {
+  const year = new Date().getFullYear();
+  const titles = [`活动/${year}`, '首页', `活动/${year + 1}`].join('|');
   try {
-    const resp = await fetch('https://gbf.huijiwiki.com/wiki/%E9%A6%96%E9%A1%B5', { credentials: 'include', cache: 'no-store' });
+    const apiUrl = `https://gbf.huijiwiki.com/api.php?action=query&titles=${encodeURIComponent(titles)}&prop=revisions&rvprop=content&rvslots=main&format=json&formatversion=2`;
+    const resp = await fetch(apiUrl, { credentials: 'include', cache: 'no-store' });
     if (!resp.ok) {
       await updateLiveState(s => {
-        s.wikiEventsMeta.autoError = '灰机 Wiki 触发盾墙：点右侧「灰机Wiki↗」打开一次首页即自动同步当期中文活动';
+        s.wikiEventsMeta.autoError = `灰机 Wiki 需过一次浏览器校验：点右上角「灰机活动表↗」打开一次即自动抓取精确剩余天数`;
         return s;
       });
       return { ok: false, blocked: true };
     }
-    const html = await resp.text();
-    if (/请稍候|Just a moment|cf-browser-verification/i.test(html)) {
+    const text = await resp.text();
+    if (!text.trim().startsWith('{')) {
       await updateLiveState(s => {
-        s.wikiEventsMeta.autoError = '灰机 Wiki 需浏览器过一次人机校验：点右侧「灰机Wiki↗」打开一次首页即自动同步';
+        s.wikiEventsMeta.autoError = `灰机 Wiki 需过一次浏览器校验：点右上角「灰机活动表↗」打开一次即自动抓取精确剩余天数`;
         return s;
       });
       return { ok: false, blocked: true };
     }
-    const now = Date.now();
-    const events = [];
-    const seen = new Set();
-    const rowRx = /<(?:tr|li)[^>]*>([\s\S]*?)<\/(?:tr|li)>/gi;
-    let m;
-    while ((m = rowRx.exec(html))) {
-      const seg = m[1];
-      const a = seg.match(/<a[^>]+href="(\/wiki\/[^"]+)"[^>]*>([^<]{2,40})<\/a>/i);
-      if (!a) continue;
-      const name = a[2].replace(/&amp;/g, '&').trim();
-      if (!/[\u4e00-\u9fa5]/.test(name) || seen.has(name)) continue;
-      const plain = seg.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
-      const range = parseScheduleRange(plain);
-      if (!range || now < range.startMs || now > range.endMs) continue;
-      seen.add(name);
-      events.push({
-        name,
-        kind: classifyZhEvent(name),
-        startMs: range.startMs,
-        endMs: range.endMs,
-        schedule: range.schedule,
-        sourceSite: '灰机中文 Wiki',
-        url: 'https://gbf.huijiwiki.com' + a[1]
-      });
-      if (events.length >= 6) break;
-    }
+    const json = JSON.parse(text);
+    const wt = (json?.query?.pages || []).map(p => p?.revisions?.[0]?.slots?.main?.content || p?.revisions?.[0]?.content || '').join('\n');
+    const events = parseHuijiActivityTemplates(wt);
     if (events.length > 0) {
       const nowStr = new Date().toLocaleString('zh-CN', { hour12: false }).slice(0, 16);
       await updateLiveState(s => {
         s.wikiEvents = events;
-        s.wikiEventsMeta = { syncedAt: nowStr, source: 'https://gbf.huijiwiki.com/wiki/%E9%A6%96%E9%A1%B5', autoError: '' };
+        s.wikiEventsMeta = { syncedAt: nowStr, source: `https://gbf.huijiwiki.com/wiki/%E6%B4%BB%E5%8A%A8/${year}`, autoError: '' };
         return s;
       });
       return { ok: true, count: events.length };
@@ -566,7 +580,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         if (Array.isArray(p.liveEvents) && p.liveEvents.length > 0) {
           s.hasLiveGameData = true;
           const byRoute = new Map((s.liveEvents || []).map(e => [e.route, e]));
-          for (const ev of p.liveEvents) byRoute.set(ev.route, ev);
+          for (const ev of p.liveEvents) {
+            const prev = byRoute.get(ev.route) || {};
+            byRoute.set(ev.route, {
+              ...prev,
+              ...ev,
+              startMs: ev.startMs || prev.startMs || 0,
+              endMs: ev.endMs || prev.endMs || 0
+            });
+          }
           s.liveEvents = sanitizeLiveEvents(Array.from(byRoute.values()));
         }
         if (p.coopCompleted === true && s.tasks.coop_daily) { s.tasks.coop_daily.done = true; s.hasLiveGameData = true; }

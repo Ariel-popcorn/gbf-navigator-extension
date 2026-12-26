@@ -59,22 +59,34 @@
     if (dm) totalMs += Number(dm[1]) * 86400000;
     if (hm && /(?:あと|残り|还剩)/.test(t)) totalMs += Number(hm[1]) * 3600000;
     if (mm && /(?:あと|残り|还剩)/.test(t)) totalMs += Number(mm[1]) * 60000;
-    if (totalMs > 0) return now + totalMs;
+    if (totalMs > 0) return { startMs: 0, endMs: now + totalMs };
 
-    // 2. "12/29 20:59 まで" (JST UTC+9)
-    const endM = t.match(/(?:(20\d{2})[年/.-])?(\d{1,2})[月/.-](\d{1,2})日?\s*(\d{1,2}):(\d{2})\s*(?:まで|截止|结束)/);
-    if (endM) {
-      const curYear = new Date().getUTCFullYear();
-      let y = endM[1] ? Number(endM[1]) : curYear;
-      const mo = Number(endM[2]);
-      const d = Number(endM[3]);
-      const hh = Number(endM[4]);
-      const mi = Number(endM[5]);
-      let ms = Date.UTC(y, mo - 1, d, hh - 9, mi, 0);
-      if (!endM[1] && ms < now - 180 * 86400000) ms = Date.UTC(y + 1, mo - 1, d, hh - 9, mi, 0);
-      return ms;
+    // 2. "開催期間：12月22日 17:00 ～ 12月29日 18:59" 或 "2026/12/22 17:00 ～ 2026/12/29 18:59" (JST UTC+9)
+    const curYear = new Date().getUTCFullYear();
+    const rangeM = t.match(/(?:(20\d{2})[年/.-])?(\d{1,2})[月/.-](\d{1,2})日?(?:\s*\([^)]+\))?\s*(\d{1,2}):(\d{2})\s*[~～\-—至]\s*(?:(20\d{2})[年/.-])?(\d{1,2})[月/.-](\d{1,2})日?(?:\s*\([^)]+\))?\s*(\d{1,2}):(\d{2})/);
+    if (rangeM) {
+      const y1 = rangeM[1] ? Number(rangeM[1]) : curYear;
+      const startMs = Date.UTC(y1, Number(rangeM[2]) - 1, Number(rangeM[3]), Number(rangeM[4]) - 9, Number(rangeM[5]), 0);
+      let y2 = rangeM[6] ? Number(rangeM[6]) : y1;
+      let endMs = Date.UTC(y2, Number(rangeM[7]) - 1, Number(rangeM[8]), Number(rangeM[9]) - 9, Number(rangeM[10]), 0);
+      if (endMs < startMs && !rangeM[6]) endMs = Date.UTC(y1 + 1, Number(rangeM[7]) - 1, Number(rangeM[8]), Number(rangeM[9]) - 9, Number(rangeM[10]), 0);
+      return { startMs, endMs };
     }
-    return 0;
+
+    // 3. "12/29 20:59 まで" / "12月29日 18:59 まで" (JST UTC+9)
+    const endM = t.match(/(?:(20\d{2})[年/.-])?(\d{1,2})[月/.-](\d{1,2})日?(?:\s*\([^)]+\))?\s*(\d{1,2}):(\d{2})\s*(?:まで|截止|结束)/);
+    if (endM) {
+      let y = endM[1] ? Number(endM[1]) : curYear;
+      let ms = Date.UTC(y, Number(endM[2]) - 1, Number(endM[3]), Number(endM[4]) - 9, Number(endM[5]), 0);
+      if (!endM[1] && ms < now - 180 * 86400000) ms = Date.UTC(y + 1, Number(endM[2]) - 1, Number(endM[3]), Number(endM[4]) - 9, Number(endM[5]), 0);
+      return { startMs: 0, endMs: ms };
+    }
+    return { startMs: 0, endMs: 0 };
+  }
+
+  function isGarbagePromoRoute(href) {
+    // 排除抽卡池宣传横幅、氪金套装、商店促销，避免出现一堆重复的"当期减半/庆典活动"！
+    return /^(?:gacha\/|campaign\/prebuiltset|shop\/|present|news\/|mypage)/i.test(href || '');
   }
 
   function localizeBannerTitle(href, alt, kind) {
@@ -110,18 +122,19 @@
     const els = doc.querySelectorAll('[data-href*="event/"], [data-href*="campaign"], .btn-event-banner, .prt-campaign-banners [data-href], .btn-mission-banner');
     for (const el of els) {
       const href = (el.getAttribute('data-href') || '').replace(/^#\/?/, '');
-      if (!href || seen.has(href)) continue;
+      if (!href || seen.has(href) || isGarbagePromoRoute(href)) continue;
       seen.add(href);
       const img = el.querySelector('img');
       const alt = (img?.getAttribute('alt') || el.getAttribute('title') || el.textContent || '').replace(/\s+/g, ' ').trim();
       const rawTxt = (el.textContent || '').replace(/\s+/g, ' ').trim();
       const kind = classifyEvent(href, alt);
-      const endMs = parseRemainToEndMs(`${alt} ${rawTxt}`);
+      const tm = parseRemainToEndMs(`${alt} ${rawTxt}`);
       found.push({
         name: localizeBannerTitle(href, alt, kind),
         kind,
         route: href,
-        endMs: endMs || 0
+        startMs: tm.startMs || 0,
+        endMs: tm.endMs || 0
       });
     }
     return found;
@@ -227,6 +240,18 @@
     if (url.includes('/quest/content/index') && data?.data) {
       const evs = parseEventsFromHtml(data.data);
       if (evs.length > 0) { counts.events = evs.length; emit({ liveEvents: evs }); }
+    }
+    // 被动抓取任何活动首页的「開催期間 / 剩余时间」JSON/HTML，补齐该活动的精确 endMs！
+    const evTopMatch = url.match(/\/((?:event\/)?(?:godslayer|revival\d+|treasureraid\d+|teamraid\d+|advent\d+|teamforce\d+|solotreasure\d+))\/top\/content\/(?:index|newindex)/i);
+    if (evTopMatch) {
+      const route = evTopMatch[1].startsWith('event/') ? evTopMatch[1] : `event/${evTopMatch[1]}`;
+      const htmlText = decodeHtmlField(data?.data || '');
+      const optJson = JSON.stringify(data?.option || {});
+      const tm = parseRemainToEndMs(`${htmlText} ${optJson}`);
+      if (tm.endMs > Date.now()) {
+        const kind = classifyEvent(route, htmlText);
+        emit({ liveEvents: [{ name: localizeBannerTitle(route, '', kind), kind, route, startMs: tm.startMs, endMs: tm.endMs }] });
+      }
     }
     if (url.includes('/shop/point_list')) {
       const crystals = data?.amount != null ? Number(data.amount) : undefined;
@@ -350,13 +375,23 @@
     const totals = { chars: 0, weapons: 0, summons: 0, items: 0 };
 
     try {
-      report('① 读取宝晶石与当期活动横幅...', 12);
+      report('① 读取宝晶石、当期活动与精确结束时间...', 12);
       await callGameApi('shop/point_list', 'GET');
-      await sleep(280);
-      await callGameApi('mypage/content', 'GET');
-      await sleep(280);
+      await sleep(260);
+      const mp = await callGameApi('mypage/content', 'GET');
+      await sleep(260);
       await callGameApi('quest/content/index', 'GET');
-      await sleep(280);
+      await sleep(260);
+      // 自动向已发现的真实活动首页请求一次，拿到官方開催期間（精确起止时间与剩余天数）！
+      const mpEvs = mp?.data?.data ? parseEventsFromHtml(mp.data.data) : [];
+      for (const ev of mpEvs.slice(0, 3)) {
+        if (!ev.endMs && /^event\//i.test(ev.route)) {
+          const slug = ev.route.replace(/^event\//i, '');
+          let r1 = await callGameApi(`${slug}/top/content/index`, 'GET');
+          if (!r1.ok) { await sleep(200); await callGameApi(`${slug}/top/content/newindex`, 'GET'); }
+          await sleep(220);
+        }
+      }
 
       report('② 读取 FFJ / JGJ / 黑钢 / 玉髓 / 青纸 / 沙漏 / 金月...', 30);
       for (const ep of [

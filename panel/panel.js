@@ -180,41 +180,64 @@
       </div>
     `;
 
-    // 当期进行中活动：严格过滤为中文名 + 当前正在进行中（未过期、未提前显示未来活动），并显示精确剩余时长！
+    // 当期进行中活动：优先用灰机中文 Wiki《活动/年份》精确起止时间（持续天数 + 精确剩余 X天 Y小时），并自动关联游戏内直达路由！
     const now = Date.now();
     const wikiEvs = (Array.isArray(state.wikiEvents) ? state.wikiEvents : []).filter(ev =>
       ev && ev.sourceSite === '灰机中文 Wiki' && /[\u4e00-\u9fa5]/.test(ev.name || '') &&
       ev.endMs && ev.endMs > now && (!ev.startMs || ev.startMs <= now)
     );
     const liveEvs = (Array.isArray(state.liveEvents) ? state.liveEvents : []).filter(ev =>
-      ev && ev.name && (!ev.endMs || ev.endMs > now)
+      ev && ev.name && !/^(?:gacha\/|campaign\/prebuiltset|shop\/|present|news\/)/i.test(ev.route || '') && (!ev.endMs || ev.endMs > now)
     );
     const kindColor = (k) => /神灭|古战|四象|公会|刷取/.test(k) ? '#ff9c9c' : /复刻|剧情/.test(k) ? '#8ed0ff' : '#e5c372';
 
+    const matchedLiveRoutes = new Set();
     const wikiEvHtml = wikiEvs.map(ev => {
       const rem = formatEventRemain(ev.endMs);
+      const matchLive = liveEvs.find(le => le.kind === ev.kind && !matchedLiveRoutes.has(le.route));
+      if (matchLive) matchedLiveRoutes.add(matchLive.route);
+      const durDays = ev.totalDays || (ev.startMs ? Math.max(1, Math.round((ev.endMs - ev.startMs) / 86400000)) : 0);
       return `
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:5px 0;border-bottom:1px solid rgba(43,61,87,0.45);">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:6px 0;border-bottom:1px solid rgba(43,61,87,0.45);">
           <div style="min-width:0;flex:1;">
-            <strong style="color:${kindColor(ev.kind)};">[${esc(ev.kind)}]</strong>
-            <a href="${esc(ev.url)}" target="_blank" rel="noopener">${esc(ev.name)} ↗</a>
-            <div style="font-size:10px;color:var(--text-muted);">${esc(ev.schedule)} ｜ 灰机中文Wiki</div>
+            <div>
+              <strong style="color:${kindColor(ev.kind)};">[${esc(ev.kind)}]</strong>
+              <a href="${esc(ev.url)}" target="_blank" rel="noopener">${esc(ev.name)} ↗</a>
+            </div>
+            <div style="font-size:10px;color:var(--text-muted);margin-top:2px;">
+              ${esc(ev.schedule)}${durDays ? `（共开 ${durDays} 天）` : ''}${ev.comment ? ` · ${esc(ev.comment)}` : ''}
+            </div>
           </div>
-          <span class="ev-remain-pill ${rem.urgent ? 'urgent' : ''}">${esc(rem.text)}</span>
+          <div style="display:flex;align-items:center;gap:4px;white-space:nowrap;">
+            <span class="ev-remain-pill ${rem.urgent ? 'urgent' : ''}">${esc(rem.text)}</span>
+            ${matchLive ? `<button class="btn btn-sm btn-gold" data-nav-route="${esc(matchLive.route)}">直达↗</button>` : ''}
+          </div>
         </div>
       `;
     }).join('');
 
-    const gameEvHtml = liveEvs.map(ev => {
+    const unmatchedLive = liveEvs.filter(ev => !matchedLiveRoutes.has(ev.route));
+    const gameEvHtml = unmatchedLive.map(ev => {
       const rem = formatEventRemain(ev.endMs);
+      const durDays = (ev.startMs && ev.endMs) ? Math.max(1, Math.round((ev.endMs - ev.startMs) / 86400000)) : 0;
+      const fmtT = (ms) => {
+        const d = new Date(ms + 8 * 3600000);
+        return `${String(d.getUTCMonth() + 1).padStart(2, '0')}/${String(d.getUTCDate()).padStart(2, '0')} ${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
+      };
+      const timeLine = ev.endMs
+        ? `${ev.startMs ? `${fmtT(ev.startMs)} ~ ` : '截至 '}${fmtT(ev.endMs)}${durDays ? `（共开 ${durDays} 天）` : ''}`
+        : '点右上角「灰机活动表↗」或进一次该活动首页即可抓到精确天数';
       return `
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:5px 0;border-bottom:1px solid rgba(43,61,87,0.45);">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:6px 0;border-bottom:1px solid rgba(43,61,87,0.45);">
           <div style="min-width:0;flex:1;">
-            <strong style="color:${kindColor(ev.kind)};">[${esc(ev.kind)}]</strong>
-            <span>${esc(ev.name)}</span>
+            <div>
+              <strong style="color:${kindColor(ev.kind)};">[${esc(ev.kind)}]</strong>
+              <span>${esc(ev.name)}</span>
+            </div>
+            <div style="font-size:10px;color:var(--text-muted);margin-top:2px;">${esc(timeLine)}</div>
           </div>
           <div style="display:flex;align-items:center;gap:5px;white-space:nowrap;">
-            <span class="ev-remain-pill ${rem.urgent ? 'urgent' : ''}">${esc(rem.text)}</span>
+            <span class="ev-remain-pill ${rem.urgent ? 'urgent' : ''}">${ev.endMs ? esc(rem.text) : '待读时间'}</span>
             <button class="btn btn-sm btn-gold" data-nav-route="${esc(ev.route)}">直达↗</button>
           </div>
         </div>
@@ -224,11 +247,11 @@
     const eventsHtml = `
       <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:5px;">
         <span style="font-size:10.5px;color:var(--text-gold);">
-          仅显示当前进行中 · 灰机中文Wiki${state.wikiEventsMeta?.syncedAt ? ` (${esc(state.wikiEventsMeta.syncedAt)})` : ''}
+          仅显示进行中 · 灰机《活动/${CUR_YEAR}》${state.wikiEventsMeta?.syncedAt ? ` (${esc(state.wikiEventsMeta.syncedAt)})` : ''}
         </span>
-        <a class="btn btn-sm" href="https://gbf.huijiwiki.com/wiki/%E9%A6%96%E9%A1%B5" target="_blank" rel="noopener">灰机Wiki↗</a>
+        <a class="btn btn-sm btn-gold" href="https://gbf.huijiwiki.com/wiki/%E6%B4%BB%E5%8A%A8/${CUR_YEAR}" target="_blank" rel="noopener">灰机活动表↗</a>
       </div>
-      ${wikiEvHtml || gameEvHtml || `<div style="font-size:11px;color:var(--text-muted);">${esc(state.wikiEventsMeta?.autoError || '暂无已捕获的当期进行中中文活动：点右上角打开一次「灰机Wiki↗」首页即可自动抓取并计算精确剩余时长！')}</div>`}
+      ${wikiEvHtml || gameEvHtml || `<div style="font-size:11px;color:var(--text-muted);">${esc(state.wikiEventsMeta?.autoError || `点右上角「灰机活动表↗」打开一次灰机《活动/${CUR_YEAR}》即自动解析全部进行中活动的起止日期、持续天数与剩余倒计时！`)}</div>`}
       ${wikiEvHtml && gameEvHtml ? gameEvHtml : ''}
     `;
 
