@@ -79,17 +79,15 @@
     const raids = Array.isArray(state.dailyRaids) ? state.dailyRaids : [];
     const pendingDailyRaids = raids.filter(r => (r.done || 0) < (r.target || 1)).length;
 
-    const daily = pendingTasks.filter(t => t.period === 'daily').length + pendingDailyRaids;
+    const daily = pendingTasks.filter(t => t.period === 'daily').length;
     const weekly = pendingTasks.filter(t => t.period === 'weekly').length;
     const monthly = pendingTasks.filter(t => t.period === 'monthly').length;
-    const unclaimedLive = Math.max(0, Number(state.unclaimedRaidCount || 0));
     return {
-      total: pendingTasks.length + pendingDailyRaids + unclaimedLive,
+      total: pendingTasks.length + pendingDailyRaids,
       daily,
       weekly,
       monthly,
-      pendingDailyRaids,
-      unclaimedLive
+      pendingDailyRaids
     };
   }
 
@@ -116,11 +114,11 @@
     document.body.classList.toggle('is-mini', Boolean(settings.miniMode));
 
     const st = getStats();
-    // 2 行迷你窗文案更新：第 1 行严格为日/周/月待办；第 2 行严格为游戏内真实「未确认副本（#quest/assist/unclaimed）」场次！
+    // 2 行迷你窗：第 1 行日/周/月待办；第 2 行每日自定义自发副本剩余数（已按要求移除未确认副本）
     $('#miniTodoText').textContent = `日 ${st.daily} ｜ 周 ${st.weekly} ｜ 月 ${st.monthly}`;
     const miniRaidEl = $('#miniRaidText');
-    miniRaidEl.textContent = `${st.unclaimedLive} 场`;
-    miniRaidEl.style.color = st.unclaimedLive > 0 ? '#ff8a8a' : '#7af0b3';
+    miniRaidEl.textContent = st.pendingDailyRaids > 0 ? `剩 ${st.pendingDailyRaids} 个未刷` : '全部刷完 ✓';
+    miniRaidEl.style.color = st.pendingDailyRaids > 0 ? '#ff9c9c' : '#7af0b3';
 
     // 完整面板顶栏更新
     $('#rankLabel').textContent = state.playerRank ? `R${state.playerRank}` : '未同步';
@@ -134,23 +132,19 @@
     });
   }
 
-  // ── Tab 1: 今日看板（真实水滴 / 真实当期活动 / 稀有素材 FFJ·JGJ·黑钢 / 每日自发副本 / 直达↗）──
+  // ── Tab 1: 今日看板（已移除水滴与未确认副本；中文灰机Wiki自动活动同步 + 简洁分类 + FFJ/JGJ/黑钢 + 每日自发副本）──
   function renderToday() {
     const st = getStats();
-    const wd = state.waterDrop || { synced: false, active: false, buffs: '尚未读取水滴状态', expiresAt: 0 };
-    const remainMs = wd.synced && wd.active ? Math.max(0, (wd.expiresAt || 0) - Date.now()) : 0;
-    const pct = wd.synced && wd.active ? Math.min(100, Math.round((remainMs / (2 * 3600 * 1000)) * 100)) : 0;
-    const wdUrgent = wd.synced && (!wd.active || remainMs < 15 * 60 * 1000);
     const sp = state.syncProgress || { running: false, step: '', pct: 0 };
 
     const syncBarHtml = `
       <div class="box accent-gold" style="padding:7px 10px;">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
           <span style="font-size:11px;color:${state.hasLiveGameData ? '#7af0b3' : '#ffd369'};">
-            ${state.hasLiveGameData ? '● 已同步游戏真实数据' : '○ 尚未同步游戏数据（无需手动输入）'}
+            ${state.hasLiveGameData ? '● 已同步游戏真实数据' : '○ 尚未同步游戏数据'}
           </span>
           <button id="runFullSyncBtn" class="btn btn-sm btn-gold" ${sp.running ? 'disabled' : ''}>
-            ${sp.running ? `同步中 ${sp.pct}%` : '⚡ 一键自动读取全仓库/素材/水滴/活动'}
+            ${sp.running ? `自动读取中 ${sp.pct}%` : '⚡ 一键读取仓库 / FFJ·JGJ·黑钢 / 活动'}
           </button>
         </div>
         ${sp.step ? `<div style="margin-top:5px;font-size:10.5px;color:var(--text-gold);">${esc(sp.step)}</div>
@@ -182,22 +176,25 @@
       </div>
     `;
 
-    // 合并展示：Wiki 权威活动时间表（带起止时间与 Wiki 溯源）+ 游戏内实时横幅活动
+    // 当期活动：优先展示中文灰机 Wiki 自动同步活动 + 游戏内横幅活动，统一简洁短标签（神灭战/古战场/复刻活动/刷取活动/任务活动）
     const wikiEvs = Array.isArray(state.wikiEvents) ? state.wikiEvents : [];
     const liveEvs = Array.isArray(state.liveEvents) ? state.liveEvents : [];
+    const kindColor = (k) => /神灭|古战|四象|公会|刷取/.test(k) ? '#ff9c9c' : /复刻|剧情/.test(k) ? '#8ed0ff' : '#e5c372';
+
     const wikiEvHtml = wikiEvs.map(ev => `
       <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:5px 0;border-bottom:1px solid rgba(43,61,87,0.45);">
         <div style="min-width:0;flex:1;">
-          <strong style="color:${ev.kind === '刷取活动' ? '#ff9c9c' : '#8ed0ff'};">[${esc(ev.kind || ev.status || '活动')}]</strong>
+          <strong style="color:${kindColor(ev.kind)};">[${esc(ev.kind)}]</strong>
           <a href="${esc(ev.url)}" target="_blank" rel="noopener">${esc(ev.name)} ↗</a>
-          <div style="font-size:10px;color:var(--text-muted);">时间表：${esc(ev.schedule || ev.remain)} ｜ 溯源：${esc(ev.sourceSite || 'gbf.wiki')}</div>
+          <div style="font-size:10px;color:var(--text-muted);">${esc(ev.schedule)} ｜ 灰机中文Wiki</div>
         </div>
       </div>
     `).join('');
+
     const gameEvHtml = liveEvs.map(ev => `
       <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:5px 0;border-bottom:1px solid rgba(43,61,87,0.45);">
         <div style="min-width:0;flex:1;">
-          <strong style="color:${ev.kind === '刷取活动' ? '#ff9c9c' : '#8ed0ff'};">[游戏内·${esc(ev.kind || '活动')}]</strong>
+          <strong style="color:${kindColor(ev.kind)};">[${esc(ev.kind)}]</strong>
           <span>${esc(ev.name)}</span>
         </div>
         <div style="display:flex;align-items:center;gap:5px;white-space:nowrap;">
@@ -208,17 +205,14 @@
     `).join('');
 
     const eventsHtml = `
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:5px;">
         <span style="font-size:10.5px;color:var(--text-gold);">
-          Wiki 活动时间表${state.wikiEventsMeta?.syncedAt ? `（已同步 ${esc(state.wikiEventsMeta.syncedAt)}）` : '（未同步）'}
+          当期活动（中文 Wiki 自动每 3h 同步${state.wikiEventsMeta?.syncedAt ? ` · ${esc(state.wikiEventsMeta.syncedAt)}` : ''}）
         </span>
-        <div style="display:flex;gap:4px;">
-          <button id="syncWikiEventsBtn" class="btn btn-sm btn-gold">同步 Wiki</button>
-          <a class="btn btn-sm" href="https://gbf.wiki/Main_Page" target="_blank" rel="noopener">开 Wiki 自动抓表↗</a>
-        </div>
+        <a class="btn btn-sm" href="https://gbf.huijiwiki.com/wiki/%E9%A6%96%E9%A1%B5" target="_blank" rel="noopener">灰机Wiki↗</a>
       </div>
-      ${wikiEvHtml || gameEvHtml || `<div style="font-size:11px;color:var(--text-muted);">暂无活动数据：点右上角「同步 Wiki」或在浏览器打开一次 <strong>gbf.wiki/Main_Page</strong> / <strong>gbf.huijiwiki.com</strong>，插件会自动把完整活动起止时间表抓进来！</div>`}
-      ${wikiEvHtml && gameEvHtml ? `<div style="margin-top:5px;font-size:10px;color:var(--text-muted);">── 游戏内当前入口 ──</div>${gameEvHtml}` : ''}
+      ${wikiEvHtml || gameEvHtml || `<div style="font-size:11px;color:var(--text-muted);">${esc(state.wikiEventsMeta?.autoError || '正在自动同步活动：若灰机 Wiki 触发盾墙，点右上角开一次灰机首页（或点上方一键读取游戏主页）即可自动写入！')}</div>`}
+      ${wikiEvHtml && gameEvHtml ? gameEvHtml : ''}
     `;
 
     const taskEntries = Object.entries(state.tasks || {});
@@ -230,7 +224,7 @@
         </div>
         <div style="display:flex;align-items:center;gap:6px;">
           <span class="task-reward">${esc(t.reward)}</span>
-          ${t.route ? `<button class="btn btn-sm btn-gold" data-nav-route="${esc(t.route)}" title="直接跳转到游戏内 /#${esc(t.route)}">直达↗</button>` : ''}
+          ${t.route ? `<button class="btn btn-sm btn-gold" data-nav-route="${esc(t.route)}">直达↗</button>` : ''}
         </div>
       </div>
     `).join('');
@@ -243,15 +237,15 @@
       return `
         <div class="task-row ${finished ? 'done' : ''}">
           <div style="display:flex;align-items:center;gap:6px;min-width:0;flex:1;">
-            <span class="task-check" data-raid-delta="${esc(r.id)}" data-delta="${finished ? -done : 1}" style="cursor:pointer;" title="点击快速 +1 / 重置">${finished ? '✓' : ''}</span>
+            <span class="task-check" data-raid-delta="${esc(r.id)}" data-delta="${finished ? -done : 1}" style="cursor:pointer;">${finished ? '✓' : ''}</span>
             <span class="task-text" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(r.name)}</span>
           </div>
           <div style="display:flex;align-items:center;gap:4px;">
             <span style="font-size:11px;font-weight:700;color:${finished ? '#7af0b3' : 'var(--text-gold)'};">${done}/${target}</span>
-            <button class="btn btn-sm" data-raid-delta="${esc(r.id)}" data-delta="-1" title="减 1">-</button>
-            <button class="btn btn-sm" data-raid-delta="${esc(r.id)}" data-delta="1" title="刷完 1 次">+1</button>
-            <button class="btn btn-sm btn-gold" data-nav-route="${esc(r.route || 'quest/assist')}" title="直达 /#${esc(r.route || 'quest/assist')}">直达↗</button>
-            <button class="btn btn-sm" data-raid-del="${esc(r.id)}" title="删除此副本追踪">×</button>
+            <button class="btn btn-sm" data-raid-delta="${esc(r.id)}" data-delta="-1">-</button>
+            <button class="btn btn-sm" data-raid-delta="${esc(r.id)}" data-delta="1">+1</button>
+            <button class="btn btn-sm btn-gold" data-nav-route="${esc(r.route || 'quest/assist')}">直达↗</button>
+            <button class="btn btn-sm" data-raid-del="${esc(r.id)}">×</button>
           </div>
         </div>
       `;
@@ -274,29 +268,13 @@
         <div class="kpi-cell"><div class="kpi-num ${st.daily > 0 ? 'warn' : 'ok'}">${st.daily}</div><div class="kpi-lbl">每日待办</div></div>
         <div class="kpi-cell"><div class="kpi-num ${st.weekly > 0 ? 'warn' : 'ok'}">${st.weekly}</div><div class="kpi-lbl">每周待办</div></div>
         <div class="kpi-cell"><div class="kpi-num ${st.monthly > 0 ? 'warn' : 'ok'}">${st.monthly}</div><div class="kpi-lbl">每月待办</div></div>
-        <div class="kpi-cell" style="cursor:pointer;" data-nav-route="quest/assist/unclaimed" title="真实游戏内未确认结算的多人战（#quest/assist/unclaimed）"><div class="kpi-num ${st.unclaimedLive > 0 ? 'warn' : 'ok'}">${st.unclaimedLive}</div><div class="kpi-lbl">未确认副本↗</div></div>
+        <div class="kpi-cell"><div class="kpi-num ${st.pendingDailyRaids > 0 ? 'warn' : 'ok'}">${st.pendingDailyRaids}</div><div class="kpi-lbl">每日自发未完</div></div>
       </div>
 
       ${rareGridHtml}
 
-      <div class="ribbon">水滴（雫）真实状态与当期游戏活动</div>
-      <div class="box ${wdUrgent ? 'accent-gold' : 'accent-cyan'}">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-          <strong style="color:${!wd.synced ? '#9eb0c4' : wd.active ? '#8ed0ff' : '#ff9494'};">
-            ${!wd.synced ? '[水滴未同步]' : wd.active ? '[水滴生效中]' : '[水滴未开启]'} ${esc(wd.buffs)}
-          </strong>
-          <span id="wdCountdown" style="font-weight:700;color:${wdUrgent ? '#ff9494' : '#e5c372'};white-space:nowrap;">
-            ${!wd.synced ? '未读取' : wd.active ? (wd.expiresAt > 0 ? formatCountdown(remainMs) : '生效中') : '未开启'}
-          </span>
-        </div>
-        ${wd.synced && wd.active && wd.expiresAt > 0 ? `<div class="vbar"><div class="vbar-fill" style="width:${pct}%;background:${wdUrgent ? '#e65252' : '#c8a252'};"></div></div>` : ''}
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px;font-size:10.5px;color:var(--text-muted);">
-          <span>轨迹之雫库存：${state.journeyDropPoints || '--'}</span>
-          <button class="btn btn-sm btn-gold" data-nav-route="shop/exchange/trajectory">直达水滴页 ↗</button>
-        </div>
-      </div>
-
-      <div class="box">${eventsHtml}</div>
+      <div class="ribbon">当期进行中活动（按种类归类）</div>
+      <div class="box accent-cyan">${eventsHtml}</div>
 
       <div class="ribbon">每日副本自发追踪（猎金 / 六龙 / 自定义 · 04:00重置）</div>
       <div class="box accent-gold">
@@ -309,9 +287,7 @@
       </div>
 
       <div class="ribbon">日 / 周 / 月宝晶石与沙盒待办（距 04:00 剩 <span id="resetClock">${timeToJstReset()}</span>）</div>
-      <div class="box accent-cyan">
-        ${tasksHtml}
-      </div>
+      <div class="box accent-cyan">${tasksHtml}</div>
 
       <div class="box dashed-gold" style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
         <div style="font-size:11px;color:var(--text-gold);">
@@ -401,11 +377,22 @@
     `).join('')}</div>`;
   }
 
-  // ── Tab 3: 材料缺口（平常极简 · 长按 0.5 秒弹最值刷点与溯源配队）──
+  // ── Tab 3: 材料缺口（自动联动主攻属性；未选属性时默认推荐 2025-2026 新手通用目标）──
   function renderMaterials() {
-    const goal = CAT.goals[settings.activeGoalId] || CAT.goals.haaselia_flb;
+    const selectedEls = Array.isArray(settings.selectedElements) ? settings.selectedElements : [];
+    const allGoals = Object.values(CAT.goals || {});
+    const filteredGoals = selectedEls.length > 0
+      ? allGoals.filter(g => selectedEls.includes(g.element))
+      : allGoals.filter(g => g.isBeginnerDefault);
+    const pool = filteredGoals.length > 0 ? filteredGoals : allGoals;
+    const goal = pool.find(g => g.id === settings.activeGoalId) || pool[0];
     const inv = state.materialInventory || {};
-    const switchBtns = Object.values(CAT.goals).map(g => `
+
+    const basisLabel = selectedEls.length > 0
+      ? `联动你的主攻属性（${selectedEls.map(k => CAT.elements.find(e => e.key === k)?.name || k).join(' + ')}）`
+      : '未锁单属 · 依据 2025–2026 新手通用攻略推荐';
+
+    const switchBtns = pool.map(g => `
       <button class="btn btn-sm ${g.id === goal.id ? 'btn-gold' : ''}" data-goal-id="${g.id}">${esc(g.title.split('（')[0].replace(/.*·\s*/, ''))}</button>
     `).join('');
 
@@ -428,21 +415,23 @@
     }).join('');
 
     return `
-      <div class="ribbon">当前追踪制作目标（可切换）</div>
-      <div class="box accent-cyan" style="display:flex;gap:10px;align-items:center;">
-        <img src="${assetUrl(goal.icon)}" style="width:52px;height:52px;border:1px solid var(--border-gold);object-fit:cover;" alt="" />
-        <div style="flex:1;">
-          <div style="font-size:13px;">${entitySpan(goal.entityKey, goal.title)}</div>
-          <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:6px;">${switchBtns}</div>
+      <div class="ribbon">目标判定：${esc(basisLabel)}</div>
+      <div class="box accent-cyan">
+        <div style="display:flex;gap:10px;align-items:center;">
+          <img src="${assetUrl(goal.icon)}" style="width:52px;height:52px;border:1px solid var(--border-gold);object-fit:cover;" alt="" />
+          <div style="flex:1;">
+            <div style="font-size:13px;">${entitySpan(goal.entityKey, goal.title)}</div>
+            <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:6px;">${switchBtns}</div>
+          </div>
         </div>
+        ${provenanceHtml(goal.source)}
       </div>
 
       <div class="ribbon">当前缺口材料清单（平常极简 · 长按查最值刷点）</div>
       <div class="box" style="padding:2px 0;">${matRows}</div>
 
       <div class="box dashed-gold" style="font-size:11px;color:var(--text-gold);">
-        • 不知道哪个材料怎么刷？<strong>【鼠标左键长按该行 0.5 秒】</strong>即弹最值刷点与按仓库 Box 匹配的速刷配队（全部带溯源链接 ↗）！<br/>
-        • 打开一次游戏 <button class="btn btn-sm" data-nav-route="item">素材页 /#item ↗</button> 即可自动同步你的真实材料数量。
+        • 不知道哪个材料怎么刷？<strong>【鼠标左键长按该行 0.5 秒】</strong>即弹最值刷点与按仓库 Box 匹配的速刷配队（全部带溯源链接 ↗）！
       </div>
     `;
   }
@@ -797,20 +786,13 @@
     `;
   }
 
-  // ── 可点击的右上角红色「待确认明细抽屉」（严格区分：未确认副本 vs 每日自发副本 vs 日周月待办）──
+  // ── 可点击的右上角红色「待确认明细抽屉」（已按要求移除未确认副本）──
   function openPendingDrawer() {
     const st = getStats();
     const unconfirmedTasks = Object.entries(state.tasks || {}).filter(([, t]) => !t.done);
     const unconfirmedRaids = (state.dailyRaids || []).filter(r => (r.done || 0) < (r.target || 1));
 
     const html = `
-      <div class="box ${st.unclaimedLive > 0 ? 'warn-red' : 'accent-green'}" style="display:flex;justify-content:space-between;align-items:center;">
-        <div>
-          <strong>未确认副本（未領结算）：${st.unclaimedLive} 场</strong>
-          <div style="font-size:10px;color:var(--text-muted);">仅统计游戏内 #quest/assist/unclaimed 真实未确认战斗</div>
-        </div>
-        <button class="btn btn-sm btn-gold" data-nav-route="quest/assist/unclaimed">去领结算↗</button>
-      </div>
       ${unconfirmedRaids.length > 0 ? `
         <div class="ribbon">未刷完的每日自发副本（${unconfirmedRaids.length} 个）</div>
         <div class="box">
@@ -842,9 +824,9 @@
           `).join('')}
         </div>
       ` : ''}
-      ${st.total === 0 ? `<div class="box accent-green" style="text-align:center;color:#7af0b3;">全部待办、自发副本与未确认结算均已清空 ✓</div>` : ''}
+      ${st.total === 0 ? `<div class="box accent-green" style="text-align:center;color:#7af0b3;">全部待办与每日自发副本已清空 ✓</div>` : ''}
     `;
-    openDrawer(`待确认总览（共 ${st.total} 项）`, html);
+    openDrawer(`待办明细（共 ${st.total} 项）`, html);
   }
 
   // ── 长按材料浮层 —— 最值刷点 & 按真实仓库 Box 匹配配队 ──
@@ -1289,9 +1271,7 @@
   $('#shrinkMiniBtn').addEventListener('click', () => switchMini(true));
   $('#expandMiniBtn').addEventListener('click', () => switchMini(false));
   $('#miniTodoLine').addEventListener('click', () => { activeTab = 'today'; switchMini(false); });
-  $('#miniRaidLine').addEventListener('click', async () => {
-    await sendMsg({ type: 'NAVIGATE_GAME_ROUTE', route: 'quest/assist/unclaimed' });
-  });
+  $('#miniRaidLine').addEventListener('click', () => { activeTab = 'today'; switchMini(false); });
 
   initHoverPreviewEngine();
 
@@ -1310,10 +1290,6 @@
   }
 
   setInterval(() => {
-    const cd = $('#wdCountdown');
-    if (cd && state.waterDrop?.synced && state.waterDrop?.active && state.waterDrop?.expiresAt > 0) {
-      cd.textContent = formatCountdown(Math.max(0, state.waterDrop.expiresAt - Date.now()));
-    }
     const rc = $('#resetClock');
     if (rc) rc.textContent = timeToJstReset();
   }, 1000);

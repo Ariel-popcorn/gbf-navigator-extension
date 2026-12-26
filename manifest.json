@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "GBF 领航员 · Navigator",
   "short_name": "GBF领航员",
-  "version": "1.4.0",
-  "description": "专为 GBF Accelerator Browser 打造的伴侣插件：Wiki 实时活动时间表、图文配队+武器盘+召唤盘（严格2025-2026时效可溯源）、自动探索突破助手、全仓库+稀有素材自动读取、强制注入汉化与原风中文角标。",
+  "version": "1.5.0",
+  "description": "专为 GBF Accelerator Browser 打造的伴侣插件：中文Wiki自动活动分类同步、图文配队+武器盘+召唤盘(2025-2026时效)、自动探索突破助手、背包+仓库+FFJ/JGJ/黑钢自动读取、属性联动材料缺口、2行迷你条。",
   "icons": {
     "16": "assets/icon-16.png",
     "48": "assets/icon-48.png",

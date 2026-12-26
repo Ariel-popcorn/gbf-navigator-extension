@@ -492,13 +492,16 @@ window.GBF_NAV_CATALOG = {
     { name: '六属真化龙武', status: '0 / 6 待通天元', entityKey: 'draconic_weapon', ok: false }
   ],
 
-  // ── 5. 材料缺口追踪 + 长按查最值刷点与 Box 匹配配队（100% 可溯源）──
+  // ── 5. 材料缺口追踪（联动玩家选定的主攻属性；未选属性时默认推荐 2025-2026 新手通用目标）──
   goals: {
     haaselia_flb: {
       id: 'haaselia_flb',
+      element: 'water',
+      isBeginnerDefault: true,
       title: '水贤者 · 月亮妈终突（Haaselia FLB）',
       entityKey: 'haaselia',
       icon: 'assets/chars/3040168000.jpg',
+      source: { site: 'NGA 2026 贤者优先级 tid=46939195', date: '2026-09-02', url: 'https://bbs.nga.cn/read.php?tid=46939195' },
       materials: [
         { id: 'moon_idean', name: '水之理念（Moon Idean）', need: 60, entityKey: 'mat_moon_idean' },
         { id: 'aquamarine_luster', name: '水之辉光（Aquamarine Luster）', need: 100, entityKey: 'mat_aquamarine_luster' },
@@ -510,9 +513,12 @@ window.GBF_NAV_CATALOG = {
     },
     alanaan_flb: {
       id: 'alanaan_flb',
+      element: 'fire',
+      isBeginnerDefault: true,
       title: '火贤者 · 太阳终突（Alanaan FLB）',
       entityKey: 'alanaan',
       icon: 'assets/chars/3040167000.jpg',
+      source: { site: 'NGA 2026 贤者优先级 tid=46939195', date: '2026-09-02', url: 'https://bbs.nga.cn/read.php?tid=46939195' },
       materials: [
         { id: 'sun_idean', name: '火之理念（Sun Idean）', need: 60, entityKey: 'mat_moon_idean' },
         { id: 'flame_luster', name: '火之辉光（Flame Luster）', need: 100, entityKey: 'mat_aquamarine_luster' },
@@ -521,14 +527,56 @@ window.GBF_NAV_CATALOG = {
         { id: 'evolite', name: 'セフィラ玉髄（Evolite）', need: 1, entityKey: 'mat_evolite' }
       ]
     },
+    caim_flb: {
+      id: 'caim_flb',
+      element: 'earth',
+      isBeginnerDefault: false,
+      title: '土贤者 · 倒吊人凯姆（Caim FLB）',
+      entityKey: 'caim',
+      icon: 'assets/chars/3040164000.jpg',
+      source: { site: 'NGA 2026 贤者优先级 tid=46939195', date: '2026-09-02', url: 'https://bbs.nga.cn/read.php?tid=46939195' },
+      materials: [
+        { id: 'veritas_page', name: '新世界四象玉 / 沙盒书页', need: 10, entityKey: 'mat_veritas_page' },
+        { id: 'evolite', name: 'セフィラ玉髄（Evolite）', need: 1, entityKey: 'mat_evolite' }
+      ]
+    },
+    katzelia_flb: {
+      id: 'katzelia_flb',
+      element: 'wind',
+      isBeginnerDefault: false,
+      title: '风贤者 · 皇帝终突（Katzelia FLB）',
+      entityKey: 'katzelia',
+      icon: 'assets/chars/3040166000.jpg',
+      source: { site: 'GBF Wiki 2026 Wind Progression', date: '2026-12-01', url: 'https://gbf.wiki/Katzelia' },
+      materials: [
+        { id: 'veritas_page', name: '新世界四象玉 / 沙盒书页', need: 10, entityKey: 'mat_veritas_page' },
+        { id: 'evolite', name: 'セフィラ玉髄（Evolite）', need: 1, entityKey: 'mat_evolite' }
+      ]
+    },
+    fif_light: {
+      id: 'fif_light',
+      element: 'light',
+      isBeginnerDefault: false,
+      title: '光十天 · 五妹终突（Fif FLB）',
+      entityKey: 'fif',
+      icon: 'assets/chars/3040034000.jpg',
+      source: { site: 'GBF Wiki 2026 Light Progression', date: '2026-12-01', url: 'https://gbf.wiki/Fif' },
+      materials: [
+        { id: 'gold_brick', name: '绯绯金（FFJ）', need: 2, entityKey: 'mat_evolite' },
+        { id: 'lapis_merit', name: '青纸（Lapis Merit）', need: 1, entityKey: 'mat_evolite' }
+      ]
+    },
     seox_150: {
       id: 'seox_150',
+      element: 'dark',
+      isBeginnerDefault: true,
       title: '暗十天 · 暗六 150 限界超越（Seox 150）',
       entityKey: 'seox',
       icon: 'assets/chars/3040035000.jpg',
+      source: { site: 'GBF Guide 2026 Dark', date: '2026-12-01', url: 'https://gbf.wiki/Seox' },
       materials: [
         { id: 'lapis_merit', name: '青纸（Lapis Merit）', need: 3, entityKey: 'mat_evolite' },
-        { id: 'gold_brick', name: '绯绯金（Gold Brick）', need: 2, entityKey: 'mat_evolite' },
+        { id: 'gold_brick', name: '绯绯金（FFJ）', need: 2, entityKey: 'mat_evolite' },
         { id: 'water_quartz', name: '星晶碎 / 属性石英', need: 800, entityKey: 'mat_water_quartz' }
       ]
     }
