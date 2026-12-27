@@ -296,6 +296,20 @@ function migrateAndSanitizeState(rawSettings, rawState, now = new Date()) {
   delete state.materialInventory;
   delete state.gachaContext;
 
+  // 清理旧版 /party/deck 遗留的无 loc / 非纯数字 uid 幽灵武器与召唤石（彻底消除 2 倍重复计数！）
+  for (const mapKey of ['weapons', 'summons']) {
+    const rawMap = state.inventory?.[mapKey] || {};
+    const cleaned = {};
+    for (const [k, rec] of Object.entries(rawMap)) {
+      if (!rec || typeof rec !== 'object') continue;
+      const uid = String(rec.uid || '');
+      if (!/^\d+$/.test(uid)) continue;
+      if (!rec.loc || !String(rec.loc).trim()) continue;
+      cleaned[uid] = { ...rec, uid };
+    }
+    if (state.inventory) state.inventory[mapKey] = cleaned;
+  }
+
   // 合并任务：强制删除已废弃的假任务 sandbox_aap，保留用户自定义任务
   const mergedTasks = {};
   for (const [k, def] of Object.entries(DEFAULT_TASKS)) {
@@ -397,28 +411,70 @@ async function ensureInjectedOnGameTabs() {
   let injected = 0;
   for (const tab of tabs) {
     if (!tab.id) continue;
+    let alive = false;
     try {
-      await chrome.tabs.sendMessage(tab.id, { type: 'PING' });
-      injected++;
-    } catch {
+      const pong = await chrome.tabs.sendMessage(tab.id, { type: 'PING' });
+      if (pong && pong.ver === '2.3.0') alive = true;
+    } catch {}
+    if (!alive) {
       try {
         await chrome.scripting.executeScript({
           target: { tabId: tab.id },
           files: ['data/i18n_zh.js', 'data/catalog.js', 'content_script.js']
         });
-        injected++;
+      } catch {}
+      try {
+        await chrome.scripting.executeScript({
+          target: { tabId: tab.id },
+          world: 'MAIN',
+          files: ['inject_passive.js']
+        });
       } catch {}
     }
+    injected++;
   }
   return { tabCount: tabs.length, injected };
 }
 
+// 三通道冗余命令投递：1) chrome.storage.local 命令总线（Electron 100% 原生必达！）
+// 2) chrome.scripting.executeScript(world:'MAIN') 直投（electron_shim RPC 支持！）
+// 3) chrome.tabs.sendMessage（标准 Chrome 兜底），由 inject_passive.js 按 cmdId 去重只执行一次！
 async function broadcastToGameTabs(message) {
-  await ensureInjectedOnGameTabs();
+  const cmdId = message.cmdId || `cmd_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const msgWithId = { ...message, cmdId };
+
+  // 通道 A：原生 storage.onChanged 命令总线（在 GBF Accelerator Browser Electron 中 100% 必达！）
+  try {
+    await chrome.storage.local.set({
+      gbfNavCmd: { id: cmdId, type: message.type, req: message.req || null, at: Date.now() }
+    });
+  } catch {}
+
   const tabs = await chrome.tabs.query({ url: GAME_TAB_URLS });
   let sent = 0;
   for (const tab of tabs) {
-    if (tab.id) { chrome.tabs.sendMessage(tab.id, message).catch(() => {}); sent++; }
+    if (!tab.id) continue;
+    // 通道 B：直注 MAIN 世界触发（即使 content_script 未响应 tabs.sendMessage 也能热启动 v2.3.0 引擎！）
+    if (message.type === 'RUN_FULL_SYNC' || message.type === 'RUN_LIVE_FILTER') {
+      try {
+        await chrome.scripting.executeScript({
+          target: { tabId: tab.id },
+          world: 'MAIN',
+          files: ['inject_passive.js']
+        });
+        await chrome.scripting.executeScript({
+          target: { tabId: tab.id },
+          world: 'MAIN',
+          func: (cid, cmdType, reqData) => {
+            window.postMessage({ source: 'GBF_NAV_CMD', cmdId: cid, cmd: cmdType, req: reqData }, '*');
+          },
+          args: [cmdId, message.type, message.req || null]
+        });
+      } catch {}
+    }
+    // 通道 C：标准 Chrome tabs.sendMessage
+    try { chrome.tabs.sendMessage(tab.id, msgWithId).catch(() => {}); } catch {}
+    sent++;
   }
   return sent;
 }
@@ -573,13 +629,17 @@ function applyPassiveObserve(s, p) {
       const mCnt = Object.keys(s.inventory.materials || {}).length;
       const note = p.syncProgress.missingNote ? `（${p.syncProgress.missingNote}）` : '';
       s.inventory.lastFullAutoSyncAt = Date.now();
+      s.inventory.lastFullSyncAt = new Date().toLocaleString('zh-CN', { hour12: false }).slice(0, 16);
+      if (p.syncProgress.syncSchemaVersion) s.inventory.syncSchemaVersion = Number(p.syncProgress.syncSchemaVersion);
+      if (p.syncProgress.syncReport) s.inventory.syncReport = p.syncProgress.syncReport;
       const ss = p.syncProgress.stashSummary;
       const wStashTag = ss && ss.weaponStashes > 0 ? `(${ss.weaponStashes}仓)` : '';
       const sStashTag = ss && ss.summonStashes > 0 ? `(${ss.summonStashes}仓)` : '';
+      const verTag = p.syncProgress.engineVer ? `[v${p.syncProgress.engineVer}] ` : '';
       s.syncProgress = {
         running: false,
         pct: 100,
-        step: `✓ 实时库已同步：角色 ${cCnt}｜武器 ${bagW}包+${stashW}仓${wStashTag}｜召唤 ${bagS}包+${stashS}仓${sStashTag}｜素材 ${mCnt}${note}`
+        step: `✓ ${verTag}实时库已同步：角色 ${cCnt}｜武器 ${bagW}包+${stashW}仓${wStashTag}｜召唤 ${bagS}包+${stashS}仓${sStashTag}｜素材 ${mCnt}${note}`
       };
     } else {
       s.syncProgress = p.syncProgress;
@@ -798,8 +858,18 @@ if (typeof chrome !== 'undefined' && chrome.action) {
         return;
       }
       if (msg.type === 'RUN_FULL_SYNC') {
+        await updateLiveState(s => {
+          s.syncProgress = { running: true, pct: 2, step: '⏳ [v2.3.0] 正在唤醒游戏页面采集引擎（三通道直连）...' };
+          return s;
+        });
         const count = await broadcastToGameTabs({ type: 'RUN_FULL_SYNC' });
         autoSyncChineseWikiEvents();
+        if (count === 0) {
+          await updateLiveState(s => {
+            s.syncProgress = { running: false, pct: 0, step: '未检测到打开的 GBF 游戏页面，请先打开游戏并刷新一次' };
+            return s;
+          });
+        }
         sendResponse({ ok: count > 0, reason: count > 0 ? '' : '未检测到打开的 GBF 游戏页面' });
         return;
       }

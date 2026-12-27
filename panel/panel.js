@@ -8,10 +8,32 @@
   const CAT = window.GBF_NAV_CATALOG;
   const IDX = window.GBF_TEAMS_INDEX || { bosses: [], charDict: {}, weaponDict: {}, summonDict: {}, bossCount: 0, setupCount: 0 };
 
+  const JP_TO_ZH_COMMON = {
+    'ザ・サン': '太阳(转世召)',
+    'ザ・デビル': '恶魔(转世召)',
+    'ザ・ハングドマン': '倒吊人(转世召)',
+    'ザ・スター': '星星(转世召)',
+    'ザ・ムーン': '月亮(转世召)',
+    'ザ・タワー': '塔(转世召)',
+    'ジャッジメント': '审判(转世召)',
+    'テンペランス': '节制(转世召)',
+    'ジャスティス': '正义(转世召)',
+    'デス': '死神(转世召)',
+    'コロッサス・マグナ': '科洛萨斯·方阵(火方)',
+    'ユグドラシル・マグナ': '世界树·方阵(土方)',
+    'リヴァイアサン・マグナ': '利维坦·方阵(水方)',
+    'ティアマト・マグナ': '提亚马特·方阵(风方)',
+    'シュヴァリエ・マグナ': '修伐利耶·方阵(光方)',
+    'セレスト・マグナ': '塞莱斯特·方阵(暗方)',
+    'ヴェルサシア': '维尔萨西亚(破坏)',
+    '至高無上の金剛覇者': '至高无上金刚霸者'
+  };
+
   function resolveZhName(kind, id, fallbackName) {
     if (kind === 'char' && id && IDX.charDict?.[id]?.zh) return IDX.charDict[id].zh;
     if (kind === 'weapon' && id && IDX.weaponDict?.[id]) return IDX.weaponDict[id];
     if (kind === 'summon' && id && IDX.summonDict?.[id]) return IDX.summonDict[id];
+    if (fallbackName && JP_TO_ZH_COMMON[fallbackName]) return JP_TO_ZH_COMMON[fallbackName];
     if (fallbackName && String(fallbackName) !== String(id)) return fallbackName;
     if (id) {
       const pfx = kind === 'char' ? '角色' : kind === 'weapon' ? '武器' : kind === 'summon' ? '召唤' : '道具';
@@ -1706,11 +1728,11 @@
       `<span class="inv-count-pill" style="border-color:var(--border-steel);color:#dce6f2;">${esc(loc)}：${cnt} ${unit}</span>`
     ).join('');
 
-    const sortedCopies = [...pool].sort((a, b) => Number(b.uncap || 0) - Number(a.uncap || 0) || Number(b.level || 0) - Number(a.level || 0));
+    const sortedCopies = [...pool].sort((a, b) => Number(b.uncap || 0) - Number(a.uncap || 0) || Number(b.phase || 0) - Number(a.phase || 0) || Number(b.level || 0) - Number(a.level || 0));
     const copyRowsHtml = sortedCopies.map((it, idx) => `
       <div class="task-row" style="font-size:11px;">
         <span>#${idx + 1} · <strong style="color:var(--text-gold);">[${esc(it.loc || '背包')}]</strong></span>
-        <span>${Number(it.uncap || 0)}★ ｜ Lv${it.level || 1}${kind === 'weapon' ? ` ｜ SLv${it.skillLevel || 1}` : ''}</span>
+        <span>${Number(it.uncap || 0)}★${Number(it.phase || 0) > 0 ? `(超越${it.phase})` : ''} ｜ Lv${it.level || 1}${kind === 'weapon' ? ` ｜ SLv${it.skillLevel || 1}` : ''}</span>
       </div>
     `).join('');
 
@@ -1719,12 +1741,12 @@
         <img src="${icon}" onerror="this.src='${assetUrl('assets/icon-48.png')}'" style="width:92px;aspect-ratio:7/4;object-fit:contain;border:1px solid var(--border-gold);background:#070b12;" alt="" />
         <div style="flex:1;min-width:0;">
           <div class="gbf-art" style="font-size:13.5px;">${esc(zhName)}</div>
-          ${origName && origName !== zhName ? `<div style="font-size:10.5px;color:var(--text-muted);">${esc(origName)}</div>` : ''}
+          ${origName && origName !== zhName && origName !== String(masterId) ? `<div style="font-size:10.5px;color:var(--text-muted);">${esc(origName)}</div>` : ''}
           <div style="font-size:11px;color:#7af0b3;margin-top:3px;font-weight:700;">总持有：${pool.length} ${unit}（ID: ${esc(masterId)}）</div>
         </div>
       </div>
 
-      <div class="ribbon">按突破等级统计（0★ ~ 5★）</div>
+      <div class="ribbon">按突破等级统计（0★ ~ 6★）</div>
       <div style="display:flex;flex-direction:column;gap:5px;">${uncapRowsHtml}</div>
 
       <div class="ribbon">存放位置分布（背包 / 仓库）</div>
@@ -1922,11 +1944,19 @@
     if (fullSyncBtn) {
       fullSyncBtn.addEventListener('click', async () => {
         fullSyncBtn.disabled = true;
-        fullSyncBtn.textContent = '启动同步...';
+        fullSyncBtn.textContent = '⏳ 唤醒同步中...';
         const res = await sendMsg({ type: 'RUN_FULL_SYNC' });
         if (!res.ok) {
           fullSyncBtn.disabled = false;
           fullSyncBtn.textContent = res.reason || '请先打开并刷新游戏页';
+        } else {
+          setTimeout(() => {
+            const btnNow = document.querySelector('#runFullSyncBtn');
+            if (btnNow && btnNow.disabled && !state.syncProgress?.running) {
+              btnNow.disabled = false;
+              btnNow.textContent = '⚡ 一键读取';
+            }
+          }, 6000);
         }
       });
     }

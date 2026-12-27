@@ -1,15 +1,15 @@
-// GBF 领航员 · 页面主世界官方协议采集引擎 v2.2.0
-// 100% 依据 Cygames 官方前端源码实锤协议实现（零盲猜）：
-//   1. 背包全量：POST {npc|weapon|summon}/list_without_filter_update/{page} + { sort:{}, filter:{6:mask}, status:2 }
-//      采用「总件数锚定 + 6属性分片 + 无属性兜底(露莉亚/朽武/狗粮)」，100% 绕过且不改游戏内筛选，全员精准打标 el！
-//   2. 动态 12 仓全量：GET container/content/index + container/containers/{weapon|summon} 动态发现全部武器/召唤仓，
-//      使用官方原路径 POST {weapon|summon}/container_list_without_filter_update/{page}/{container_id}（page在前、cid在后！）
-//   3. 实时抽取官方 series_id 列表（GET listall/content/index）+ 支持 1:1 游戏内 DATA_ID 服务端精准筛选查询桥
-//   4. 监听抽卡/领礼物箱/强化/突破/移仓/拆解/出售/转仓类型，防抖静默增量补拉第 1 页实时同步新增条目！
+// GBF 领航员 · 页面主世界官方协议采集引擎 v2.3.0
+// 100% 依据 Cygames 官方前端源码实锤协议实现（零盲猜 + 自校验防漏）：
+//   1. 支持热替换升级（重载插件无需重启游戏页即可切换至 v2.3.0 引擎）+ cmdId 防重去重；
+//   2. 背包 & 动态 1~12 仓采用「官方总数锚定 + 自校验是否受保存筛选影响 + 6属性分片 + 无属性兜底」：
+//      - 优先用无副作用接口 {weapon|summon}/list_without_filter_update/{page} 与 container_list_without_filter_update/{page}/{cid}；
+//      - 对 npc（官方无 without_filter_update 接口）或任何检测到 options.filter 残留筛选的空间，
+//        自动启用「先读取保存原筛选 -> 显式全零遍历全量 -> finally 100% 还原原筛选」安全模式，确保 100% 读全且绝不改动玩家筛选！
+//   3. 动态发现全部最多 12 个可变分配的武器仓 & 召唤仓（container/content/index + container/containers/{weapon|summon}）；
+//   4. 彻底停止从 /party/deck 误写无 loc 武器/召唤幽灵副本，消灭重复计数；
+//   5. 实时拦截抽卡/领箱/突破/强化/移仓/拆解/出售/转仓类型，防抖静默增量补拉第 1 页！
 (() => {
-  if (window.__GBF_NAV_PASSIVE_INSTALLED__) return;
-  window.__GBF_NAV_PASSIVE_INSTALLED__ = true;
-
+  const ENGINE_VER = '2.3.0';
   const EL_MAP = { 1: 'fire', 2: 'water', 3: 'earth', 4: 'wind', 5: 'light', 6: 'dark' };
   const ATTR_SHARDS = [
     ['fire', '100000'],
@@ -19,7 +19,6 @@
     ['light', '000010'],
     ['dark', '000001']
   ];
-  // 显式全零无限制筛选模板（防止 Cygames PHP 后端对空 filter:{} 回退使用玩家保存的游戏内筛选！）
   const UNRESTRICTED_FILTER = {
     npc: { 5: '00000', 6: '000000', 7: '00000', 18: '000', 24: [], 29: '0000000000', 64: '0000000000' },
     weapon: { 5: '00000', 6: '000000', 8: '0000000000', 24: [] },
@@ -62,6 +61,55 @@
   function inferWeaponKindFromId(masterId) {
     const m = String(masterId || '').match(/^10[1-4](0[0-9])\d{5}$/);
     return m ? (Number(m[1]) + 1) : 0;
+  }
+
+  // 严格复刻 Cygames view/container/abstract-view.js 的筛选激活判定
+  function isServerFilterActive(filterObj) {
+    if (!filterObj || typeof filterObj !== 'object') return false;
+    for (const v of Object.values(filterObj)) {
+      if (Array.isArray(v) && v.length > 0) return true;
+      if (typeof v === 'string' && v.includes('1')) return true;
+      if (v === 1 || v === '1') return true;
+    }
+    return false;
+  }
+
+  // 将服务器返回的任意 savedFilter 全部维度动态清零（无论玩家勾了多少个系列/技能/锁定/稀有度）
+  function buildZeroedFilter(sampleFilter, kind) {
+    const out = { ...(UNRESTRICTED_FILTER[kind] || { 5: '00000', 6: '000000', 24: [] }) };
+    if (sampleFilter && typeof sampleFilter === 'object') {
+      for (const [k, v] of Object.entries(sampleFilter)) {
+        if (Array.isArray(v)) out[k] = [];
+        else if (typeof v === 'string') out[k] = '0'.repeat(v.length);
+        else if (typeof v === 'number') out[k] = 0;
+      }
+    }
+    return out;
+  }
+
+  // 检查服务器返回的 options.filter 是否精确采纳了我们请求的全部维度且无残留玩家筛选
+  function serverHonoredRequestedFilter(reqFilter, respFilter) {
+    if (!reqFilter || typeof reqFilter !== 'object') return true;
+    if (!respFilter || typeof respFilter !== 'object') return false;
+    const reqKeys = new Set(Object.keys(reqFilter));
+    for (const [k, reqVal] of Object.entries(reqFilter)) {
+      const respVal = respFilter[k];
+      if (Array.isArray(reqVal) && reqVal.length > 0) {
+        if (!Array.isArray(respVal) || respVal.length !== reqVal.length) return false;
+        const respSet = new Set(respVal.map(Number));
+        if (!reqVal.every(v => respSet.has(Number(v)))) return false;
+      } else if (typeof reqVal === 'string' && reqVal.includes('1')) {
+        if (String(respVal || '') !== reqVal) return false;
+      }
+    }
+    // 同时确认未请求的维度没有被玩家保存的旧筛选污染
+    for (const [k, respVal] of Object.entries(respFilter)) {
+      if (reqKeys.has(k)) continue;
+      if (Array.isArray(respVal) && respVal.length > 0) return false;
+      if (typeof respVal === 'string' && respVal.includes('1')) return false;
+      if (respVal === 1 || respVal === '1') return false;
+    }
+    return true;
   }
 
   function normalizeEventRoute(href) {
@@ -185,6 +233,7 @@
     const rarity = Number(master?.rarity || it?.rarity || 0) || inferRarityFromId(masterId);
     const level = Number(param?.level || it?.level || 1);
     const uncap = Number(param?.evolution || it?.evolution || 0);
+    const phase = Number(param?.phase || it?.phase || 0);
     const maxUncap = Number(master?.release_max_evolution_level || master?.max_evolution_level || master?.evolution_max || param?.max_evolution || it?.max_evolution || (rarity === 4 ? 4 : rarity === 3 ? 3 : 2));
     const defaultCap = rarity === 4 ? (uncap >= 5 ? 100 : 40 + uncap * 10) : rarity === 3 ? (30 + uncap * 10) : (20 + uncap * 10);
     const maxLevel = Number(param?.max_level || it?.max_level || defaultCap);
@@ -199,6 +248,7 @@
       level,
       maxLevel,
       uncap,
+      phase,
       maxUncap,
       loc: locationTag || '背包'
     };
@@ -210,12 +260,14 @@
     const param = it?.param || it;
     const masterId = String(master?.id || it?.weapon_id || '');
     if (!/^10\d{8}$/.test(masterId)) return null;
+    const uid = String(param?.id || (it?.id && String(it.id) !== masterId ? it.id : '') || '');
+    if (!/^\d+$/.test(uid)) return null;
     const rawName = (master?.name && String(master.name) !== masterId) ? String(master.name) : ((it?.name && String(it.name) !== masterId) ? String(it.name) : '');
     const el = overrideEl || EL_MAP[Number(master?.attribute || it?.attribute)] || '';
     const rarity = Number(master?.rarity || it?.rarity || 0) || inferRarityFromId(masterId);
     const kind = Number(master?.kind || it?.kind || 0) || inferWeaponKindFromId(masterId);
     return {
-      uid: String(param?.id || it?.id || `${masterId}_${locationTag}`),
+      uid,
       id: masterId,
       name: rawName,
       el,
@@ -224,6 +276,7 @@
       level: Number(param?.level || it?.level || 1),
       skillLevel: Number(param?.skill_level || it?.skill_level || 1),
       uncap: Number(param?.evolution || it?.evolution || 0),
+      phase: Number(param?.phase || it?.phase || 0),
       loc: locationTag || '背包'
     };
   }
@@ -234,17 +287,20 @@
     const param = it?.param || it;
     const masterId = String(master?.id || it?.summon_id || '');
     if (!/^20\d{8}$/.test(masterId)) return null;
+    const uid = String(param?.id || (it?.id && String(it.id) !== masterId ? it.id : '') || '');
+    if (!/^\d+$/.test(uid)) return null;
     const rawName = (master?.name && String(master.name) !== masterId) ? String(master.name) : ((it?.name && String(it.name) !== masterId) ? String(it.name) : '');
     const el = overrideEl || EL_MAP[Number(master?.attribute || it?.attribute)] || '';
     const rarity = Number(master?.rarity || it?.rarity || 0) || inferRarityFromId(masterId);
     return {
-      uid: String(param?.id || it?.id || `${masterId}_${locationTag}`),
+      uid,
       id: masterId,
       name: rawName,
       el,
       rarity,
       level: Number(param?.level || it?.level || 1),
       uncap: Number(param?.evolution || it?.evolution || 0),
+      phase: Number(param?.phase || it?.phase || 0),
       loc: locationTag || '背包'
     };
   }
@@ -267,7 +323,6 @@
     return out;
   }
 
-  // 解析 GBF listall/content/index 返回的官方筛选模板，动态提取全部真实 series_id！
   function extractLiveSeriesCatalog(rawHtml) {
     const html = decodeHtmlField(rawHtml || '');
     if (!html || !html.includes('series-check')) return null;
@@ -312,7 +367,6 @@
         else if (sid.includes('summon')) catalog.summon = list;
         else if (sid.includes('weapon')) catalog.weapon = list;
       }
-      // 兜底：若部分节点直接渲染在 DOM 而非 script[type="text/template"] 中
       if (!catalog.npc.length && !catalog.weapon.length && !catalog.summon.length) {
         for (const [k, sels] of [
           ['npc', '[id*="npc"], [class*="npc"], [id*="chara"]'],
@@ -331,7 +385,6 @@
     return null;
   }
 
-  // 解析 GBF 官方 /gacha/provision_ratio 返回的真实概率表
   function parseGachaProvisionRatio(data) {
     if (!data || typeof data !== 'object') return null;
     let ssrRate = 0;
@@ -419,8 +472,11 @@
       const todo = Array.from(incPendingKinds);
       incPendingKinds.clear();
       for (const k of todo) {
-        if (k === 'npc' || k === 'weapon' || k === 'summon') {
-          await callGameApi(`${k}/list_without_filter_update/1`, 'POST', { sort: {}, filter: {}, status: 2 }, { quiet: true });
+        if (k === 'weapon' || k === 'summon') {
+          await callGameApi(`${k}/list_without_filter_update/1`, 'POST', { sort: {}, filter: UNRESTRICTED_FILTER[k], status: 2 }, { quiet: true });
+          await sleep(180);
+        } else if (k === 'npc') {
+          await callGameApi('npc/list/1', 'POST', { is_new: true, status: 2, use_default: 0 }, { quiet: true });
           await sleep(180);
         } else if (k === 'item') {
           await callItemEndpoint('item/article_list_by_filter_mode');
@@ -430,8 +486,9 @@
     }, 1500);
   }
 
-  // 缓存已知仓库 id -> 标签映射（动态适配全部最多 12 个可变分配仓库）
   const stashNameById = new Map();
+  const rawFetchRef = window.__GBF_NAV_ORIG_FETCH__ || (typeof window.fetch === 'function' ? window.fetch.bind(window) : null);
+  if (rawFetchRef) window.__GBF_NAV_ORIG_FETCH__ = rawFetchRef;
 
   function inspectJson(url, text, opts = {}) {
     if (!url || !text || text.length < 2) return null;
@@ -445,7 +502,6 @@
     const overrideLoc = opts.overrideLoc || '';
     const suppressEmit = Boolean(opts.suppressEmit);
 
-    // 1. 玩家等级 / 宝晶石 / 活动横幅 / 登录就绪
     if (url.includes('/user/status') || url.includes('/user/content/index') || url.includes('/mypage/content')) {
       const rank = Number(data?.status?.level || data?.user?.rank || data?.option?.user_status?.level || 0);
       const crystals = data?.status?.stone != null ? Number(data.status.stone) : undefined;
@@ -476,13 +532,11 @@
       if (crystals !== undefined) emit({ crystals });
     }
 
-    // 1b. 动态抽取官方筛选弹窗里的真实 series_id 表
     if (url.includes('/listall/content/index') && data?.data) {
       const sc = extractLiveSeriesCatalog(data.data);
       if (sc) emit({ liveSeriesCatalog: sc });
     }
 
-    // 1c. 记录全部动态仓库元数据（最多 12 仓，可变分配）
     if (url.includes('/container/content/index') && data?.option?.container_info?.list) {
       const ci = data.option.container_info.list;
       for (const w of (ci.weapon || [])) if (w?.id) stashNameById.set(String(w.id), `武器仓${w.no || w.id}${w.name ? '·' + w.name : ''}`);
@@ -495,7 +549,6 @@
       }
     }
 
-    // 2. 共斗 / Pro
     if (url.includes('/coopraid/mission')) {
       const list = extractListArray(data);
       if (list.length > 0) emit({ coopCompleted: list.every(m => Number(m.is_received) === 1 || Number(m.clear_flag) === 1) });
@@ -505,13 +558,12 @@
       if (list.length > 0) emit({ proRemainCount: list.filter(q => Number(q.remaining_count || q.remain_count || 0) > 0).length });
     }
 
-    // 3. 角色实时采集
-    if (/\/(?:rest\/)?(?:npc\/list|list\/npc|party\/npc|party\/deck|expedition\/|evolution\/npc|enhancement\/npc|gacha\/result)/i.test(url)) {
+    // 角色实时采集
+    if (/\/(?:rest\/)?(?:npc\/list|list\/npc|party\/npc|expedition\/|evolution\/npc|enhancement\/npc|gacha\/result)/i.test(url)) {
       const sources = [...extractListArray(data)];
       if (Array.isArray(data?.member_list)) sources.push(...data.member_list);
       if (Array.isArray(data?.result)) sources.push(...data.result);
       if (data?.npc && !Array.isArray(data.npc) && data.npc.master) sources.push(data.npc);
-      if (data?.deck?.npc && typeof data.deck.npc === 'object') sources.push(...Object.values(data.deck.npc));
       const items = sources.map(x => mapChar(x, overrideLoc || '背包', overrideEl)).filter(Boolean);
       counts.chars = items.length;
       if (items.length > 0 && !suppressEmit) emit({ capturedChars: items });
@@ -521,33 +573,30 @@
       }
     }
 
-    // 4. 背包 + 动态仓库武器采集（严格遵循 Cygames 官方 container_list/{page}/{container_id} 顺序！）
-    if (/\/(?:rest\/)?(?:weapon\/|list\/weapon|party\/weapon|party\/deck|container\/|evolution\/weapon|enhancement\/weapon|gacha\/result|present\/receive)/i.test(url)) {
+    // 武器实时采集（不再误采 /party/deck，彻底杜绝无 loc 重复副本！）
+    if (/\/(?:rest\/)?(?:weapon\/list|weapon\/container_list|list\/weapon|evolution\/weapon|enhancement\/weapon|gacha\/result|present\/receive)/i.test(url)) {
       const cMatch = url.match(/weapon\/container_list(?:_without_filter_update|_sell|_move)?\/\d+\/(\d+)/i);
-      const loc = overrideLoc || (cMatch ? (stashNameById.get(cMatch[1]) || `武器仓#${cMatch[1]}`) : (url.includes('container') ? '武器仓' : '背包'));
+      const loc = overrideLoc || (cMatch ? (stashNameById.get(cMatch[1]) || `武器仓#${cMatch[1]}`) : '背包');
       const sources = [...extractListArray(data)];
       if (Array.isArray(data?.result)) sources.push(...data.result);
       if (data?.weapon && !Array.isArray(data.weapon) && data.weapon.master) sources.push(data.weapon);
-      if (data?.deck?.pc?.weapons && typeof data.deck.pc.weapons === 'object') sources.push(...Object.values(data.deck.pc.weapons));
       const items = sources.map(x => mapWeapon(x, loc, overrideEl)).filter(Boolean);
       counts.weapons = items.length;
       if (items.length > 0 && !suppressEmit) emit({ capturedWeapons: items });
     }
 
-    // 5. 背包 + 动态仓库召唤石采集（严格遵循 Cygames 官方 container_list/{page}/{container_id} 顺序！）
-    if (/\/(?:rest\/)?(?:summon\/|list\/summon|party\/summon|party\/deck|container\/|evolution\/summon|enhancement\/summon|gacha\/result|present\/receive)/i.test(url)) {
+    // 召唤石实时采集（不再误采 /party/deck，彻底杜绝无 loc 重复副本！）
+    if (/\/(?:rest\/)?(?:summon\/list|summon\/container_list|list\/summon|evolution\/summon|enhancement\/summon|gacha\/result|present\/receive)/i.test(url)) {
       const cMatch = url.match(/summon\/container_list(?:_without_filter_update|_sell|_move)?\/\d+\/(\d+)/i);
-      const loc = overrideLoc || (cMatch ? (stashNameById.get(cMatch[1]) || `召唤仓#${cMatch[1]}`) : (url.includes('container') ? '召唤仓' : '背包'));
+      const loc = overrideLoc || (cMatch ? (stashNameById.get(cMatch[1]) || `召唤仓#${cMatch[1]}`) : '背包');
       const sources = [...extractListArray(data)];
       if (Array.isArray(data?.result)) sources.push(...data.result);
       if (data?.summon && !Array.isArray(data.summon) && data.summon.master) sources.push(data.summon);
-      if (data?.deck?.pc?.summons && typeof data.deck.pc.summons === 'object') sources.push(...Object.values(data.deck.pc.summons));
       const items = sources.map(x => mapSummon(x, loc, overrideEl)).filter(Boolean);
       counts.summons = items.length;
       if (items.length > 0 && !suppressEmit) emit({ capturedSummons: items });
     }
 
-    // 6. 稀有道具 & 素材
     if (/\/item\/(?:article_list|recovery_and_evolution_list|item_list)/i.test(url)) {
       const items = parseItemsRecursive(data);
       if (items.length > 0) {
@@ -556,7 +605,6 @@
       }
     }
 
-    // 7. 真实卡池与 UP 角色 / 武器 / 召唤石读取
     if (url.includes('/gacha/list')) {
       const lineup = Array.isArray(data?.legend?.lineup) ? data.legend.lineup : [];
       const primary = lineup[0] || data?.legend || {};
@@ -586,15 +634,16 @@
       }
     }
     if (url.includes('/gacha/provision_ratio')) {
-      const parsedGacha = parseGachaProvisionRatio(data);
-      if (parsedGacha) emit({ gachaLive: parsedGacha });
+      const parsed = parseGachaProvisionRatio(data);
+      if (parsed) emit({ gachaLive: parsed });
     }
 
-    // 8. 游玩实时增量同步触发器（抽卡 / 领箱 / 移仓 / 拆解 / 出售 / 转仓）
     if (!opts.quiet) {
       if (/\/gacha\/result/i.test(url)) scheduleIncrementalRefresh(['npc', 'weapon', 'summon']);
-      else if (/\/present\/(?:receive|receive_all|term_receive_all)/i.test(url)) scheduleIncrementalRefresh(['weapon', 'summon', 'npc', 'item']);
-      else if (/\/(?:decompose|sell|recycle|list\/move|container\/convert_type)/i.test(url)) scheduleIncrementalRefresh(['weapon', 'summon', 'item']);
+      else if (/\/present\/receive/i.test(url)) scheduleIncrementalRefresh(['weapon', 'summon', 'item']);
+      else if (/\/(?:list\/move|container\/move|rest\/container\/convert_type)/i.test(url)) scheduleIncrementalRefresh(['weapon', 'summon']);
+      else if (/\/(?:decompose|sell|recycle)\//i.test(url)) scheduleIncrementalRefresh(['weapon', 'summon', 'item']);
+      else if (/\/(?:evolution|enhancement)\/(?:npc|weapon|summon)\/(?:evolution|material|do|confirm)/i.test(url)) scheduleIncrementalRefresh(['npc', 'weapon', 'summon', 'item']);
     }
 
     return { data, counts };
@@ -602,9 +651,10 @@
 
   function buildGameUrl(pathUrl) {
     const base = (window.Game && window.Game.baseUri) ? window.Game.baseUri : (location.origin + '/');
-    const uid = (window.Game && window.Game.userId) ? window.Game.userId : '';
-    const sep = pathUrl.includes('?') ? '&' : '?';
-    return `${base}${pathUrl.replace(/^\//, '')}${sep}_=${Date.now()}&t=${Date.now()}${uid ? `&uid=${uid}` : ''}`;
+    const clean = pathUrl.replace(/^\//, '');
+    const sep = clean.includes('?') ? '&' : '?';
+    const uid = (window.Game && window.Game.userId) ? `&uid=${encodeURIComponent(window.Game.userId)}` : '';
+    return `${base}${clean}${sep}_=${Date.now()}&t=${Date.now()}${uid}`;
   }
 
   async function callGameApi(pathUrl, method = 'GET', postBody = null, inspectOpts = {}) {
@@ -621,7 +671,7 @@
       opts.body = JSON.stringify(postBody || { special_token: null });
     }
     try {
-      const resp = await origFetch(full, opts);
+      const resp = await rawFetchRef(full, opts);
       if (!resp.ok) return { ok: false, status: resp.status, data: null, counts: {} };
       const txt = await resp.text();
       const parsed = inspectJson('/' + pathUrl.replace(/^\//, ''), txt, { quiet: true, ...inspectOpts });
@@ -637,114 +687,218 @@
   async function callItemEndpoint(pathUrl) {
     let r = await callGameApi(pathUrl, 'POST', { special_token: null, filter_mode: 0 });
     if (r.ok && (r.counts.items || 0) > 0) return r;
-    await sleep(200);
+    await sleep(180);
     return callGameApi(pathUrl, 'GET');
   }
 
-  // 通用核心采集器：「官方总数锚定 + 6属性分片(精准打标el) + 无属性兜底(露莉亚/朽武/狗粮)」
-  // endpointBuilder(page) 支持背包 list_without_filter_update/{page} 与仓库 container_list_without_filter_update/{page}/{cid}
-  async function fetchSpaceAllItems(kind, endpointBuilder, locLabel, maxPagesPerShard, progressCb) {
+  // ── 自校验 100% 精准全量空间采集器（背包 & 动态 1~12 仓通用）──
+  // 1) 优先探测无副作用的 noUpdateBuilder (list_without_filter_update / container_list_without_filter_update)
+  // 2) 自动检验：端点是否返回 200？服务器返回的 options.filter 是否仍残留玩家筛选？页数是否被截断？
+  // 3) 若 npc（官方无 without_filter_update）或服务器残留了玩家筛选（如岛主系列），
+  //    自动切入「读取原筛选 -> 全维度清零分片扫描 -> finally 100% 还原原筛选」安全模式！
+  async function fetchSpaceAllItems(kind, noUpdateBuilder, normalBuilder, locLabel, expectedCountHint, progressCb) {
     const mapper = kind === 'npc' ? mapChar : kind === 'weapon' ? mapWeapon : mapSummon;
     const keyOf = (item) => (kind === 'npc' ? item.id : item.uid);
-    const baseFilter = UNRESTRICTED_FILTER[kind] || { 5: '00000', 6: '000000', 24: [] };
     const collected = new Map();
 
-    // Step 1: 锚定无筛选第 1 页拿官方真实总件数 options.number（显式传全零筛选，不改用户游戏内筛选！）
-    const anchor = await callGameApi(endpointBuilder(1), 'POST', { sort: {}, filter: { ...baseFilter }, status: 2 }, { suppressEmit: true });
-    if (!anchor.ok || !anchor.data) return { items: [], officialTotal: 0 };
-    const officialTotal = Number(anchor.data?.options?.number ?? anchor.data?.number ?? 0);
-    const anchorLast = Math.min(Number(anchor.data?.last || 1), maxPagesPerShard * 3);
-    const anchorItems = extractListArray(anchor.data).map(x => mapper(x, locLabel, '')).filter(Boolean);
-    if (officialTotal === 0 && anchorItems.length === 0) return { items: [], officialTotal: 0 };
+    let useSaveRestore = (kind === 'npc' || !noUpdateBuilder);
+    let savedSort = {};
+    let savedFilter = null;
+    let activeBuilder = noUpdateBuilder || normalBuilder;
+    let zeroedFilter = { ...(UNRESTRICTED_FILTER[kind] || { 5: '00000', 6: '000000', 24: [] }) };
+    let officialTotal = Number(expectedCountHint || 0);
+    let anchorItems = [];
+    let anchorLast = 1;
 
-    // Step 2: 6 属性互斥分片遍历（显式清零 RARITY/SERIES/WEAPON_TYPE，同时 100% 精准打上真实属性 el！）
-    let donePages = 0;
-    for (const [elKey, mask] of ATTR_SHARDS) {
-      const shardFilter = { ...baseFilter, 6: mask };
-      const r1 = await callGameApi(endpointBuilder(1), 'POST', { sort: {}, filter: shardFilter, status: 2 }, { suppressEmit: true, overrideEl: elKey, overrideLoc: locLabel });
-      if (!r1.ok || !r1.data) continue;
-      const arr1 = extractListArray(r1.data);
-      for (const raw of arr1) {
-        const it = mapper(raw, locLabel, elKey);
-        if (it) collected.set(keyOf(it), it);
+    // Step 1: 尝试无副作用接口（仅 weapon / summon）
+    if (!useSaveRestore && noUpdateBuilder) {
+      const probe = await callGameApi(
+        noUpdateBuilder(1),
+        'POST',
+        { sort: {}, filter: { ...zeroedFilter }, status: 2 },
+        { suppressEmit: true }
+      );
+      if (probe.ok && probe.data && Array.isArray(probe.data.list)) {
+        const probeNum = Number(probe.data?.options?.number ?? probe.data?.number ?? 0);
+        const probeLast = Number(probe.data?.last || 1);
+        const filterLeaked = isServerFilterActive(probe.data?.options?.filter);
+        const targetCheck = Math.max(officialTotal, probeNum);
+        const truncatedByFilter = targetCheck > 0 && probeLast * 20 < targetCheck && probe.data.list.length < targetCheck;
+        if (!filterLeaked && !truncatedByFilter) {
+          officialTotal = targetCheck;
+          anchorLast = probeLast;
+          anchorItems = extractListArray(probe.data).map(x => mapper(x, locLabel, '')).filter(Boolean);
+        } else {
+          useSaveRestore = true;
+        }
+      } else {
+        useSaveRestore = true;
       }
-      donePages++;
-      const lastP = Math.min(Number(r1.data?.last || 1), maxPagesPerShard);
-      if (progressCb) progressCb(donePages, collected.size, officialTotal, elKey);
-      for (let p = 2; p <= lastP; p++) {
-        await sleep(110);
-        const rp = await callGameApi(endpointBuilder(p), 'POST', { sort: {}, filter: shardFilter, status: 2 }, { suppressEmit: true, overrideEl: elKey, overrideLoc: locLabel });
-        if (!rp.ok || !rp.data) break;
-        const arrP = extractListArray(rp.data);
-        if (arrP.length === 0) break;
-        for (const raw of arrP) {
+    }
+
+    // Step 2: 若需要安全保存-还原模式（npc 或 without_filter_update 残留了保存筛选）
+    if (useSaveRestore) {
+      activeBuilder = normalBuilder;
+      const snap = await callGameApi(
+        normalBuilder(1),
+        'POST',
+        { is_new: true, status: 2, use_default: 0 },
+        { suppressEmit: true }
+      );
+      if (!snap.ok || !snap.data) {
+        return { items: [], officialTotal: officialTotal || 0, mode: 'failed', status: snap.status };
+      }
+      savedSort = snap.data?.options?.sort || {};
+      savedFilter = snap.data?.options?.filter || {};
+      officialTotal = Math.max(officialTotal, Number(snap.data?.options?.number ?? snap.data?.number ?? 0));
+      zeroedFilter = buildZeroedFilter(savedFilter, kind);
+      if (officialTotal === 0 && extractListArray(snap.data).length === 0) {
+        return { items: [], officialTotal: 0, mode: 'empty' };
+      }
+    }
+
+    const maxPagesCap = Math.max(35, Math.ceil((officialTotal || 600) / 10) + 5);
+
+    const makeBody = (flt) => useSaveRestore
+      ? { sort: savedSort || {}, filter: flt, is_new: true, status: 2, use_default: 0 }
+      : { sort: {}, filter: flt, status: 2 };
+
+    try {
+      // Step 3: 若为 save-restore 模式，先拿一次全零第 1 页用于兜底露莉亚/无属性狗粮
+      if (useSaveRestore) {
+        const z1 = await callGameApi(activeBuilder(1), 'POST', makeBody({ ...zeroedFilter }), { suppressEmit: true, overrideLoc: locLabel });
+        if (z1.ok && z1.data) {
+          officialTotal = Math.max(officialTotal, Number(z1.data?.options?.number ?? z1.data?.number ?? 0));
+          anchorLast = Math.min(Number(z1.data?.last || 1), maxPagesCap);
+          anchorItems = extractListArray(z1.data).map(x => mapper(x, locLabel, '')).filter(Boolean);
+        }
+      }
+
+      if (officialTotal === 0 && anchorItems.length === 0) {
+        return { items: [], officialTotal: 0, mode: useSaveRestore ? 'save-restore' : 'no-update' };
+      }
+
+      // Step 4: 6 属性互斥分片扫描（总页数≈无筛选总页数，同时 100% 精准打标真实属性 el！）
+      let donePages = 0;
+      for (const [elKey, mask] of ATTR_SHARDS) {
+        const shardFilter = { ...zeroedFilter, 6: mask };
+        const r1 = await callGameApi(activeBuilder(1), 'POST', makeBody(shardFilter), { suppressEmit: true, overrideEl: elKey, overrideLoc: locLabel });
+        if (!r1.ok || !r1.data) continue;
+        const arr1 = extractListArray(r1.data);
+        for (const raw of arr1) {
           const it = mapper(raw, locLabel, elKey);
           if (it) collected.set(keyOf(it), it);
         }
         donePages++;
+        const lastP = Math.min(Number(r1.data?.last || 1), maxPagesCap);
         if (progressCb) progressCb(donePages, collected.size, officialTotal, elKey);
+        for (let p = 2; p <= lastP; p++) {
+          await sleep(95);
+          const rp = await callGameApi(activeBuilder(p), 'POST', makeBody(shardFilter), { suppressEmit: true, overrideEl: elKey, overrideLoc: locLabel });
+          if (!rp.ok || !rp.data) break;
+          const arrP = extractListArray(rp.data);
+          if (arrP.length === 0) break;
+          for (const raw of arrP) {
+            const it = mapper(raw, locLabel, elKey);
+            if (it) collected.set(keyOf(it), it);
+          }
+          donePages++;
+          if (progressCb) progressCb(donePages, collected.size, officialTotal, elKey);
+        }
+        await sleep(75);
       }
-      await sleep(90);
-    }
 
-    // Step 3: 无属性防漏兜底（捞回露莉亚、天使狗粮、无属性朽武等，确保 collected.size === officialTotal！）
-    for (const it of anchorItems) {
-      if (!collected.has(keyOf(it))) collected.set(keyOf(it), { ...it, el: it.el || 'none' });
-    }
-    if (officialTotal > 0 && collected.size < officialTotal && anchorLast > 1) {
-      for (let p = 2; p <= anchorLast; p++) {
-        if (collected.size >= officialTotal) break;
-        await sleep(110);
-        const rp = await callGameApi(endpointBuilder(p), 'POST', { sort: {}, filter: { ...baseFilter }, status: 2 }, { suppressEmit: true, overrideLoc: locLabel });
-        if (!rp.ok || !rp.data) break;
-        const arrP = extractListArray(rp.data);
-        if (arrP.length === 0) break;
-        for (const raw of arrP) {
-          const it = mapper(raw, locLabel, '');
-          if (it && !collected.has(keyOf(it))) collected.set(keyOf(it), { ...it, el: it.el || 'none' });
+      // Step 5: 无属性防漏兜底（捞回露莉亚、天使狗粮、无属性朽武等，确保 collected.size === officialTotal！）
+      for (const it of anchorItems) {
+        if (!collected.has(keyOf(it))) collected.set(keyOf(it), { ...it, el: it.el || 'none' });
+      }
+      if (officialTotal > 0 && collected.size < officialTotal) {
+        const zAnchor = await callGameApi(activeBuilder(1), 'POST', makeBody({ ...zeroedFilter }), { suppressEmit: true, overrideLoc: locLabel });
+        const zLast = Math.min(Number(zAnchor.data?.last || anchorLast || 1), maxPagesCap);
+        if (zAnchor.ok && zAnchor.data) {
+          for (const raw of extractListArray(zAnchor.data)) {
+            const it = mapper(raw, locLabel, '');
+            if (it && !collected.has(keyOf(it))) collected.set(keyOf(it), { ...it, el: it.el || 'none' });
+          }
+        }
+        for (let p = 2; p <= zLast; p++) {
+          if (collected.size >= officialTotal) break;
+          await sleep(95);
+          const rp = await callGameApi(activeBuilder(p), 'POST', makeBody({ ...zeroedFilter }), { suppressEmit: true, overrideLoc: locLabel });
+          if (!rp.ok || !rp.data) break;
+          const arrP = extractListArray(rp.data);
+          if (arrP.length === 0) break;
+          for (const raw of arrP) {
+            const it = mapper(raw, locLabel, '');
+            if (it && !collected.has(keyOf(it))) collected.set(keyOf(it), { ...it, el: it.el || 'none' });
+          }
         }
       }
-    }
 
-    return { items: Array.from(collected.values()), officialTotal: officialTotal || collected.size };
+      return {
+        items: Array.from(collected.values()),
+        officialTotal: officialTotal || collected.size,
+        mode: useSaveRestore ? 'save-restore' : 'no-update'
+      };
+    } finally {
+      // 100% 还原玩家原本的游戏内筛选与排序，绝不留任何副作用！
+      if (useSaveRestore && savedFilter !== null) {
+        await sleep(60);
+        await callGameApi(
+          normalBuilder(1),
+          'POST',
+          { sort: savedSort || {}, filter: savedFilter, is_new: true, status: 2, use_default: 0 },
+          { suppressEmit: true }
+        );
+      }
+    }
   }
 
-  // 动态发现全部最多 12 个可变分配的武器仓 & 召唤仓（不写死 6+6！）
+  // 动态发现全部最多 12 个可变分配的武器仓 & 召唤仓（绝不写死 6+6，并合并两个官方接口防止漏字段！）
   async function discoverAllDynamicStashes() {
-    const out = { weapon: [], summon: [] };
+    const merged = { weapon: new Map(), summon: new Map() };
+    const ingest = (kind, arr) => {
+      for (const c of (Array.isArray(arr) ? arr : [])) {
+        if (!c || !c.id) continue;
+        const id = String(c.id);
+        const prev = merged[kind].get(id) || {};
+        const numVal = c.number != null ? Number(c.number) : (c.count != null ? Number(c.count) : (c.current_number != null ? Number(c.current_number) : prev.number));
+        merged[kind].set(id, {
+          id,
+          no: Number(c.no ?? prev.no ?? (merged[kind].size + 1)),
+          name: String(c.name || prev.name || '').trim(),
+          number: Number.isFinite(numVal) ? numVal : -1,
+          max: Number(c.max ?? prev.max ?? 200)
+        });
+      }
+    };
+
     const idxRes = await callGameApi('container/content/index', 'GET');
     const ciList = idxRes.data?.option?.container_info?.list;
     if (ciList) {
-      out.weapon = Array.isArray(ciList.weapon) ? ciList.weapon : [];
-      out.summon = Array.isArray(ciList.summon) ? ciList.summon : [];
+      ingest('weapon', ciList.weapon);
+      ingest('summon', ciList.summon);
     }
-    if (out.weapon.length === 0) {
-      const wRes = await callGameApi('container/containers/weapon', 'GET');
-      out.weapon = extractListArray(wRes.data);
-    }
-    if (out.summon.length === 0) {
-      const sRes = await callGameApi('container/containers/summon', 'GET');
-      out.summon = extractListArray(sRes.data);
-    }
-    const normalize = (list, prefix) => list
-      .filter(c => c && c.id)
+    await sleep(100);
+    const wRes = await callGameApi('container/containers/weapon', 'GET');
+    ingest('weapon', extractListArray(wRes.data));
+    await sleep(100);
+    const sRes = await callGameApi('container/containers/summon', 'GET');
+    ingest('summon', extractListArray(sRes.data));
+
+    const finalize = (map, prefix) => Array.from(map.values())
+      .sort((a, b) => a.no - b.no)
       .map((c, i) => {
-        const no = Number(c.no || i + 1);
-        const cname = String(c.name || '').trim();
+        const no = c.no || (i + 1);
+        const cname = c.name || `${prefix}${no}`;
         const label = `${prefix}${no}${cname && !cname.includes(String(no)) ? '·' + cname : ''}`;
-        stashNameById.set(String(c.id), label);
-        return {
-          id: String(c.id),
-          no,
-          name: cname || `${prefix}${no}`,
-          label,
-          number: Number(c.number ?? c.count ?? 0),
-          max: Number(c.max ?? 200)
-        };
+        stashNameById.set(c.id, label);
+        return { ...c, no, name: cname, label };
       });
+
     return {
-      weapon: normalize(out.weapon, '武器仓'),
-      summon: normalize(out.summon, '召唤仓')
+      weapon: finalize(merged.weapon, '武器仓'),
+      summon: finalize(merged.summon, '召唤仓')
     };
   }
 
@@ -755,29 +909,29 @@
     const report = (step, pct) => emit({ syncProgress: { running: true, step, pct } });
 
     try {
-      report('① 读取宝晶石、活动横幅与官方系列筛选表...', 4);
+      report(`① [v${ENGINE_VER}] 读取宝晶石、活动横幅与官方系列筛选表...`, 4);
       await callGameApi('shop/point_list', 'GET');
-      await sleep(140);
+      await sleep(120);
       await callGameApi('listall/content/index', 'GET');
-      await sleep(140);
+      await sleep(120);
       const mp = await callGameApi('mypage/content', 'GET');
-      await sleep(140);
+      await sleep(120);
       await callGameApi('quest/content/index', 'GET');
-      await sleep(140);
+      await sleep(120);
       const mpEvs = mp?.data?.data ? parseEventsFromHtml(mp.data.data) : [];
       for (const ev of mpEvs.slice(0, 4)) {
         if (!ev.endMs && /^event\//i.test(ev.route)) {
           const slug = ev.route.replace(/^event\//i, '');
           const r1 = await callGameApi(`${slug}/top/content/index`, 'GET');
-          if (!r1.ok) { await sleep(140); await callGameApi(`${slug}/top/content/newindex`, 'GET'); }
-          await sleep(140);
+          if (!r1.ok) { await sleep(120); await callGameApi(`${slug}/top/content/newindex`, 'GET'); }
+          await sleep(120);
         } else if (!ev.endMs && /^skyscope_campaign\//i.test(ev.route)) {
           await callGameApi(`${ev.route}/content/index`, 'GET');
-          await sleep(140);
+          await sleep(120);
         }
       }
 
-      report('② 读取 FFJ / JGJ / 黑钢 / 玉髓 / 青纸 / 沙漏 / 全素材...', 10);
+      report('② 读取 FFJ / JGJ / 黑钢 / 玉髓 / 青纸 / 流砂 / 全素材...', 10);
       let itemCnt = 0;
       for (const ep of [
         'item/recovery_and_evolution_list_by_filter_mode',
@@ -786,42 +940,45 @@
       ]) {
         const r = await callItemEndpoint(ep);
         itemCnt += (r.counts?.items || 0);
-        await sleep(160);
+        await sleep(140);
       }
 
-      // ③ 全部角色（绕过游戏内筛选 + 6 属打标 + 无属性露莉亚兜底）
-      report('③ 同步全部角色（绕过游戏内筛选 · 全 6 属自动打标）...', 16);
+      // ③ 全部角色（安全保存/还原玩家筛选 + 6属打标 + 无属性露莉亚兜底）
+      report('③ 同步全部角色（全6属精准打标 · 自动保护原筛选）...', 16);
       const npcRes = await fetchSpaceAllItems(
         'npc',
-        (p) => `npc/list_without_filter_update/${p}`,
+        null,
+        (p) => `npc/list/${p}`,
         '背包',
-        40,
+        0,
         (dp, got, tot, el) => report(`③ 角色同步(${el})：已录 ${got}/${tot || '?'} 名`, Math.min(34, 16 + Math.round((got / Math.max(1, tot || 600)) * 18)))
       );
       if (npcRes.items.length > 0) {
         emit({ replaceSnapshot: { kind: 'npc', scope: 'bag', items: npcRes.items, officialTotal: npcRes.officialTotal } });
       }
 
-      // ④ 全部背包武器（绕过游戏内筛选 + 6 属打标 + 无属性兜底）
-      report('④ 同步背包全部武器（绕过游戏内筛选 · 全 6 属打标）...', 36);
+      // ④ 全部背包武器（自校验无筛选全量 + 6属打标 + 无属性兜底）
+      report('④ 同步背包全部武器（自校验绕过筛选 · 全6属打标）...', 36);
       const bagWRes = await fetchSpaceAllItems(
         'weapon',
         (p) => `weapon/list_without_filter_update/${p}`,
+        (p) => `weapon/list/${p}`,
         '背包',
-        35,
+        0,
         (dp, got, tot, el) => report(`④ 背包武器(${el})：已录 ${got}/${tot || '?'} 把`, Math.min(52, 36 + Math.round((got / Math.max(1, tot || 500)) * 16)))
       );
       if (bagWRes.items.length > 0) {
         emit({ replaceSnapshot: { kind: 'weapon', scope: 'bag', items: bagWRes.items, officialTotal: bagWRes.officialTotal } });
       }
 
-      // ⑤ 全部背包召唤石（彻底解决卡在 30 包的筛选 Bug！）
-      report('⑤ 同步背包全部召唤石（绕过游戏内筛选 · 全 6 属打标）...', 54);
+      // ⑤ 全部背包召唤石（自校验彻底突破 30 包筛选限制 + 全6属打标 + 清理幽灵副本！）
+      report('⑤ 同步背包全部召唤石（自校验绕过筛选 · 全6属打标）...', 54);
       const bagSRes = await fetchSpaceAllItems(
         'summon',
         (p) => `summon/list_without_filter_update/${p}`,
+        (p) => `summon/list/${p}`,
         '背包',
-        25,
+        0,
         (dp, got, tot, el) => report(`⑤ 背包召唤(${el})：已录 ${got}/${tot || '?'} 个`, Math.min(64, 54 + Math.round((got / Math.max(1, tot || 200)) * 10)))
       );
       if (bagSRes.items.length > 0) {
@@ -831,23 +988,25 @@
       // ⑥ 动态发现并遍历全部最多 12 个可变分配的武器仓 & 召唤仓！
       report('⑥ 动态探测全部已开通仓库（支持 1~12 仓任意武器/召唤分配）...', 66);
       const stashes = await discoverAllDynamicStashes();
-      const weaponStashExpected = stashes.weapon.reduce((s, c) => s + c.number, 0);
-      const summonStashExpected = stashes.summon.reduce((s, c) => s + c.number, 0);
+      const nonEmptyW = stashes.weapon.filter(c => c.number !== 0);
+      const nonEmptyS = stashes.summon.filter(c => c.number !== 0);
 
       const allStashWeapons = [];
-      const nonEmptyW = stashes.weapon.filter(c => c.number > 0);
+      let weaponStashExpected = 0;
       for (let i = 0; i < nonEmptyW.length; i++) {
         const st = nonEmptyW[i];
-        const basePct = 67 + Math.round((i / Math.max(1, nonEmptyW.length)) * 18);
+        const basePct = 67 + Math.round((i / Math.max(1, nonEmptyW.length)) * 17);
         const r = await fetchSpaceAllItems(
           'weapon',
           (p) => `weapon/container_list_without_filter_update/${p}/${st.id}`,
+          (p) => `weapon/container_list/${p}/${st.id}`,
           st.label,
-          25,
-          (dp, got, tot, el) => report(`⑥ 武器仓 ${i + 1}/${nonEmptyW.length}（${st.label}·${el}）：${got}/${tot || st.number} 把`, basePct)
+          st.number > 0 ? st.number : 0,
+          (dp, got, tot, el) => report(`⑥ 武器仓 ${i + 1}/${nonEmptyW.length}（${st.label}·${el}）：${got}/${tot || st.number || '?'} 把`, basePct)
         );
+        weaponStashExpected += Math.max(st.number > 0 ? st.number : 0, r.officialTotal || r.items.length);
         allStashWeapons.push(...r.items);
-        await sleep(100);
+        await sleep(90);
       }
       emit({
         replaceSnapshot: {
@@ -855,24 +1014,26 @@
           scope: 'stash',
           items: allStashWeapons,
           officialTotal: weaponStashExpected,
-          stashMeta: { count: stashes.weapon.length, expected: weaponStashExpected, list: stashes.weapon }
+          stashMeta: { count: stashes.weapon.length, expected: weaponStashExpected, read: allStashWeapons.length, list: stashes.weapon }
         }
       });
 
       const allStashSummons = [];
-      const nonEmptyS = stashes.summon.filter(c => c.number > 0);
+      let summonStashExpected = 0;
       for (let i = 0; i < nonEmptyS.length; i++) {
         const st = nonEmptyS[i];
-        const basePct = 86 + Math.round((i / Math.max(1, nonEmptyS.length)) * 12);
+        const basePct = 85 + Math.round((i / Math.max(1, nonEmptyS.length)) * 13);
         const r = await fetchSpaceAllItems(
           'summon',
           (p) => `summon/container_list_without_filter_update/${p}/${st.id}`,
+          (p) => `summon/container_list/${p}/${st.id}`,
           st.label,
-          25,
-          (dp, got, tot, el) => report(`⑥ 召唤仓 ${i + 1}/${nonEmptyS.length}（${st.label}·${el}）：${got}/${tot || st.number} 个`, basePct)
+          st.number > 0 ? st.number : 0,
+          (dp, got, tot, el) => report(`⑥ 召唤仓 ${i + 1}/${nonEmptyS.length}（${st.label}·${el}）：${got}/${tot || st.number || '?'} 个`, basePct)
         );
+        summonStashExpected += Math.max(st.number > 0 ? st.number : 0, r.officialTotal || r.items.length);
         allStashSummons.push(...r.items);
-        await sleep(100);
+        await sleep(90);
       }
       emit({
         replaceSnapshot: {
@@ -880,13 +1041,19 @@
           scope: 'stash',
           items: allStashSummons,
           officialTotal: summonStashExpected,
-          stashMeta: { count: stashes.summon.length, expected: summonStashExpected, list: stashes.summon }
+          stashMeta: { count: stashes.summon.length, expected: summonStashExpected, read: allStashSummons.length, list: stashes.summon }
         }
       });
 
       const missing = [];
       if (npcRes.items.length === 0) missing.push('角色(/#list)');
       if (itemCnt === 0) missing.push('素材(/#item)');
+      if (bagWRes.officialTotal > 0 && bagWRes.items.length < bagWRes.officialTotal) {
+        missing.push(`背包武器(${bagWRes.items.length}/${bagWRes.officialTotal})`);
+      }
+      if (bagSRes.officialTotal > 0 && bagSRes.items.length < bagSRes.officialTotal) {
+        missing.push(`背包召唤(${bagSRes.items.length}/${bagSRes.officialTotal})`);
+      }
       if (weaponStashExpected > 0 && allStashWeapons.length < weaponStashExpected) {
         missing.push(`武器仓(${allStashWeapons.length}/${weaponStashExpected})`);
       }
@@ -899,6 +1066,8 @@
           running: false,
           pct: 100,
           doneWithDedupe: true,
+          syncSchemaVersion: 3,
+          engineVer: ENGINE_VER,
           stashSummary: {
             weaponStashes: stashes.weapon.length,
             weaponExpected: weaponStashExpected,
@@ -907,7 +1076,15 @@
             summonExpected: summonStashExpected,
             summonRead: allStashSummons.length
           },
-          missingNote: missing.length > 0 ? `未读全：${missing.join('、')}` : ''
+          syncReport: {
+            ver: ENGINE_VER,
+            npc: { read: npcRes.items.length, total: npcRes.officialTotal, mode: npcRes.mode },
+            bagWeapon: { read: bagWRes.items.length, total: bagWRes.officialTotal, mode: bagWRes.mode },
+            bagSummon: { read: bagSRes.items.length, total: bagSRes.officialTotal, mode: bagSRes.mode },
+            stashWeapon: { stashes: stashes.weapon.length, read: allStashWeapons.length, total: weaponStashExpected },
+            stashSummon: { stashes: stashes.summon.length, read: allStashSummons.length, total: summonStashExpected }
+          },
+          missingNote: missing.length > 0 ? `缺口：${missing.join('、')}` : ''
         }
       });
     } catch (err) {
@@ -917,7 +1094,7 @@
     }
   }
 
-  // ── 1:1 游戏内官方 DATA_ID 服务端精准筛选执行器（绝不改动玩家游戏内保存的筛选！）──
+  // ── 1:1 游戏内官方 DATA_ID 服务端精准筛选执行器（自校验 + 绝不残留改动玩家筛选！）──
   async function runLiveServerFilter(req) {
     const { reqId, kind, filterObj, locFilter } = req || {};
     if (!reqId || !['npc', 'weapon', 'summon'].includes(kind)) return;
@@ -926,39 +1103,79 @@
     const matchedIds = new Set();
     const matchedUids = new Set();
 
-    const scanEndpoint = async (endpointBuilder, maxP = 25) => {
-      const r1 = await callGameApi(endpointBuilder(1), 'POST', { sort: {}, filter: effectiveFilter, status: 2 }, { suppressEmit: true });
-      if (!r1.ok || !r1.data) return;
-      const collect = (arr) => {
-        for (const it of arr) {
-          const mid = String(it?.master?.id || it?.id || '');
-          const uid = String(it?.param?.id || it?.id || '');
-          if (mid) matchedIds.add(mid);
-          if (uid) matchedUids.add(uid);
+    const collect = (arr) => {
+      for (const it of arr) {
+        const mid = String(it?.master?.id || it?.id || '');
+        const uid = String(it?.param?.id || it?.id || '');
+        if (mid) matchedIds.add(mid);
+        if (uid) matchedUids.add(uid);
+      }
+    };
+
+    const scanSpace = async (noUpdateBuilder, normalBuilder, maxP = 30) => {
+      let needSaveRestore = (kind === 'npc' || !noUpdateBuilder);
+      if (!needSaveRestore) {
+        const r1 = await callGameApi(noUpdateBuilder(1), 'POST', { sort: {}, filter: effectiveFilter, status: 2 }, { suppressEmit: true });
+        if (r1.ok && r1.data && serverHonoredRequestedFilter(filterObj, r1.data?.options?.filter)) {
+          collect(extractListArray(r1.data));
+          const lastP = Math.min(Number(r1.data?.last || 1), maxP);
+          for (let p = 2; p <= lastP; p++) {
+            await sleep(80);
+            const rp = await callGameApi(noUpdateBuilder(p), 'POST', { sort: {}, filter: effectiveFilter, status: 2 }, { suppressEmit: true });
+            if (!rp.ok || !rp.data) break;
+            const arr = extractListArray(rp.data);
+            if (arr.length === 0) break;
+            collect(arr);
+          }
+          return;
         }
-      };
-      collect(extractListArray(r1.data));
-      const lastP = Math.min(Number(r1.data?.last || 1), maxP);
-      for (let p = 2; p <= lastP; p++) {
-        await sleep(85);
-        const rp = await callGameApi(endpointBuilder(p), 'POST', { sort: {}, filter: effectiveFilter, status: 2 }, { suppressEmit: true });
-        if (!rp.ok || !rp.data) break;
-        const arr = extractListArray(rp.data);
-        if (arr.length === 0) break;
-        collect(arr);
+        needSaveRestore = true;
+      }
+
+      if (needSaveRestore) {
+        const snap = await callGameApi(normalBuilder(1), 'POST', { is_new: true, status: 2, use_default: 0 }, { suppressEmit: true });
+        if (!snap.ok || !snap.data) return;
+        const savedSort = snap.data?.options?.sort || {};
+        const savedFilter = snap.data?.options?.filter || {};
+        const mergedFilter = { ...buildZeroedFilter(savedFilter, kind), ...(filterObj || {}) };
+        try {
+          const r1 = await callGameApi(normalBuilder(1), 'POST', { sort: savedSort, filter: mergedFilter, is_new: true, status: 2, use_default: 0 }, { suppressEmit: true });
+          if (!r1.ok || !r1.data) return;
+          collect(extractListArray(r1.data));
+          const lastP = Math.min(Number(r1.data?.last || 1), maxP);
+          for (let p = 2; p <= lastP; p++) {
+            await sleep(80);
+            const rp = await callGameApi(normalBuilder(p), 'POST', { sort: savedSort, filter: mergedFilter, is_new: true, status: 2, use_default: 0 }, { suppressEmit: true });
+            if (!rp.ok || !rp.data) break;
+            const arr = extractListArray(rp.data);
+            if (arr.length === 0) break;
+            collect(arr);
+          }
+        } finally {
+          await sleep(50);
+          await callGameApi(normalBuilder(1), 'POST', { sort: savedSort, filter: savedFilter, is_new: true, status: 2, use_default: 0 }, { suppressEmit: true });
+        }
       }
     };
 
     try {
       if (kind === 'npc' || locFilter !== 'stash') {
-        await scanEndpoint((p) => `${kind}/list_without_filter_update/${p}`, 30);
+        await scanSpace(
+          kind === 'npc' ? null : (p) => `${kind}/list_without_filter_update/${p}`,
+          (p) => `${kind}/list/${p}`,
+          30
+        );
       }
       if ((kind === 'weapon' || kind === 'summon') && locFilter !== 'bag') {
         const stashes = await discoverAllDynamicStashes();
-        const targetList = (stashes[kind] || []).filter(c => c.number > 0);
+        const targetList = (stashes[kind] || []).filter(c => c.number !== 0);
         for (const st of targetList) {
-          await scanEndpoint((p) => `${kind}/container_list_without_filter_update/${p}/${st.id}`, 20);
-          await sleep(80);
+          await scanSpace(
+            (p) => `${kind}/container_list_without_filter_update/${p}/${st.id}`,
+            (p) => `${kind}/container_list/${p}/${st.id}`,
+            25
+          );
+          await sleep(75);
         }
       }
       emit({
@@ -975,39 +1192,65 @@
     }
   }
 
-  window.addEventListener('message', (ev) => {
-    if (ev.source !== window || !ev.data || ev.data.source !== 'GBF_NAV_CMD') return;
-    if (ev.data.cmd === 'RUN_FULL_SYNC') runUserTriggeredFullSync();
-    else if (ev.data.cmd === 'RUN_LIVE_FILTER') runLiveServerFilter(ev.data.req);
-  });
+  // 支持多通道防重执行（storage + executeScript + tabs.sendMessage 同发不重复触发）
+  const handledCmdIds = window.__GBF_NAV_HANDLED_CMDS__ || new Set();
+  window.__GBF_NAV_HANDLED_CMDS__ = handledCmdIds;
 
-  const origOpen = XMLHttpRequest.prototype.open;
-  const origSend = XMLHttpRequest.prototype.send;
-  XMLHttpRequest.prototype.open = function (method, url) {
-    this.__gbfNavUrl = typeof url === 'string' ? url : '';
-    return origOpen.apply(this, arguments);
-  };
-  XMLHttpRequest.prototype.send = function () {
-    this.addEventListener('load', function () {
-      try {
-        if (this.responseType === '' || this.responseType === 'text') inspectJson(this.__gbfNavUrl, this.responseText);
-      } catch {}
+  function handleCmd(data) {
+    if (!data) return;
+    const cid = data.cmdId ? String(data.cmdId) : '';
+    if (cid) {
+      if (handledCmdIds.has(cid)) return;
+      handledCmdIds.add(cid);
+      if (handledCmdIds.size > 80) {
+        const first = handledCmdIds.values().next().value;
+        handledCmdIds.delete(first);
+      }
+    }
+    if (data.cmd === 'RUN_FULL_SYNC') runUserTriggeredFullSync();
+    else if (data.cmd === 'RUN_LIVE_FILTER') runLiveServerFilter(data.req);
+  }
+
+  // 注册最新引擎处理器（热替换旧版本，无需重启游戏页！）
+  window.__GBF_NAV_ENGINE__ = { ver: ENGINE_VER, handleCmd, inspectJson };
+
+  if (!window.__GBF_NAV_HOOKS_INSTALLED__) {
+    window.__GBF_NAV_HOOKS_INSTALLED__ = true;
+    window.addEventListener('message', (ev) => {
+      if (ev.source !== window || !ev.data || ev.data.source !== 'GBF_NAV_CMD') return;
+      if (window.__GBF_NAV_ENGINE__?.handleCmd) window.__GBF_NAV_ENGINE__.handleCmd(ev.data);
     });
-    return origSend.apply(this, arguments);
-  };
 
-  const origFetch = window.fetch;
-  if (typeof origFetch === 'function') {
-    window.fetch = function (...args) {
-      const url = typeof args[0] === 'string' ? args[0] : (args[0]?.url || '');
-      return origFetch.apply(this, args).then((resp) => {
+    const origOpen = XMLHttpRequest.prototype.open;
+    const origSend = XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.open = function (method, url) {
+      this.__gbfNavUrl = typeof url === 'string' ? url : '';
+      return origOpen.apply(this, arguments);
+    };
+    XMLHttpRequest.prototype.send = function () {
+      this.addEventListener('load', function () {
         try {
-          if (url.includes('granbluefantasy.jp') || url.startsWith('/')) {
-            resp.clone().text().then(t => inspectJson(url, t)).catch(() => {});
+          if (this.responseType === '' || this.responseType === 'text') {
+            window.__GBF_NAV_ENGINE__?.inspectJson?.(this.__gbfNavUrl, this.responseText);
           }
         } catch {}
-        return resp;
       });
+      return origSend.apply(this, arguments);
     };
+
+    const origFetch = window.fetch;
+    if (typeof origFetch === 'function') {
+      window.fetch = function (...args) {
+        const url = typeof args[0] === 'string' ? args[0] : (args[0]?.url || '');
+        return origFetch.apply(this, args).then((resp) => {
+          try {
+            if (url.includes('granbluefantasy.jp') || url.startsWith('/')) {
+              resp.clone().text().then(t => window.__GBF_NAV_ENGINE__?.inspectJson?.(url, t)).catch(() => {});
+            }
+          } catch {}
+          return resp;
+        });
+      };
+    }
   }
 })();

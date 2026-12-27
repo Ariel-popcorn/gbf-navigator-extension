@@ -23,25 +23,37 @@
   let expHost = null;
   let expDismissedForHash = '';
 
-  // 1. 注入主世界只读监听与实时采集器（每次打开游戏自动生效，绝无需用户手动重注）
-  try {
-    const s = document.createElement('script');
-    s.src = chrome.runtime.getURL('inject_passive.js');
-    s.onload = () => s.remove();
-    (document.head || document.documentElement).appendChild(s);
-  } catch {}
+  // 1. 注入主世界只读监听与实时采集器（带版本号支持热替换升级，重载插件无需重启游戏页！）
+  function injectPassiveEngine() {
+    try {
+      const s = document.createElement('script');
+      s.src = chrome.runtime.getURL('inject_passive.js') + '?v=2.3.0';
+      s.onload = () => s.remove();
+      (document.head || document.documentElement).appendChild(s);
+    } catch {}
+  }
+  injectPassiveEngine();
+
+  const seenStorageCmdIds = new Set();
+  function dispatchPassiveCmd(cmd, req, cmdId) {
+    const id = cmdId || `cs_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    if (seenStorageCmdIds.has(id)) return;
+    seenStorageCmdIds.add(id);
+    window.postMessage({ source: 'GBF_NAV_CMD', cmdId: id, cmd, req }, '*');
+  }
 
   function maybeTriggerAutoSyncOnLogin() {
     if (autoSyncTriggeredInSession || settings.autoSyncOnLogin === false) return;
     const inv = liveState.inventory || {};
     const lastFull = Number(inv.lastFullAutoSyncAt || 0);
+    const schemaVer = Number(inv.syncSchemaVersion || 0);
     const hasEmpty = Object.keys(inv.chars || {}).length === 0 || Object.keys(inv.weapons || {}).length === 0 || Object.keys(inv.summons || {}).length === 0;
     const stale = (Date.now() - lastFull) > 6 * 3600 * 1000;
-    if (hasEmpty || stale) {
+    if (schemaVer < 3 || hasEmpty || stale) {
       autoSyncTriggeredInSession = true;
       setTimeout(() => {
-        window.postMessage({ source: 'GBF_NAV_CMD', cmd: 'RUN_FULL_SYNC' }, '*');
-      }, 2500);
+        dispatchPassiveCmd('RUN_FULL_SYNC', {}, `auto_${Date.now()}`);
+      }, 2200);
     }
   }
 
@@ -437,16 +449,30 @@
 
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== 'local') return;
+      if (changes.gbfNavSettings?.newValue) {
+        settings = { ...settings, ...changes.gbfNavSettings.newValue };
+        removeGachaPopup();
+        scheduleScan();
+      }
       if (changes.gbfNavState?.newValue) {
         liveState = changes.gbfNavState.newValue;
         if (/^#\/?gacha\b/i.test(location.hash || '')) renderGachaContextPopup();
         if (/^#\/?expedition\/party\b/i.test(location.hash || '')) renderExpeditionOverlay();
       }
+      // Electron / GBF Accelerator Browser 100% 可靠命令总线（绕过 electron_shim 未实现 tabs.sendMessage 的限制！）
+      if (changes.gbfNavCmd?.newValue) {
+        const c = changes.gbfNavCmd.newValue;
+        if (c && c.id && (Date.now() - Number(c.at || 0)) < 20000) {
+          if (c.type === 'RUN_FULL_SYNC') dispatchPassiveCmd('RUN_FULL_SYNC', {}, c.id);
+          else if (c.type === 'RUN_LIVE_FILTER') dispatchPassiveCmd('RUN_LIVE_FILTER', c.req, c.id);
+          else if (c.type === 'FORCE_RESCAN') scheduleScan();
+        }
+      }
     });
 
     chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (msg.type === 'PING') {
-        sendResponse({ ok: true, url: location.href });
+        sendResponse({ ok: true, url: location.href, ver: '2.3.0' });
         return true;
       }
       if (msg.type === 'SETTINGS_UPDATED' && msg.settings) {
@@ -456,10 +482,10 @@
       }
       if (msg.type === 'FORCE_RESCAN') scheduleScan();
       if (msg.type === 'RUN_FULL_SYNC') {
-        window.postMessage({ source: 'GBF_NAV_CMD', cmd: 'RUN_FULL_SYNC' }, '*');
+        dispatchPassiveCmd('RUN_FULL_SYNC', {}, msg.cmdId);
       }
       if (msg.type === 'RUN_LIVE_FILTER') {
-        window.postMessage({ source: 'GBF_NAV_CMD', cmd: 'RUN_LIVE_FILTER', req: msg.req }, '*');
+        dispatchPassiveCmd('RUN_LIVE_FILTER', msg.req, msg.cmdId);
       }
     });
   }
