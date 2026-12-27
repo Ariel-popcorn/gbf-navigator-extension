@@ -357,7 +357,7 @@
       };
       const timeLine = ev.endMs
         ? `${ev.startMs ? `${fmtT(ev.startMs)} ~ ` : '截至 '}${fmtT(ev.endMs)}${durDays ? `（共开 ${durDays} 天）` : ''}`
-        : '点右上角「灰机活动表↗」或进一次该活动首页即可抓到精确天数';
+        : '游戏内当期进行中（未在灰机总表标注独立倒计时，点击右侧「直达↗」进入查看）';
       return `
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:6px 0;border-bottom:1px solid rgba(43,61,87,0.45);">
           <div style="min-width:0;flex:1;">
@@ -368,7 +368,7 @@
             <div style="font-size:10px;color:var(--text-muted);margin-top:2px;">${esc(timeLine)}</div>
           </div>
           <div style="display:flex;align-items:center;gap:5px;white-space:nowrap;">
-            <span class="ev-remain-pill ${rem.urgent ? 'urgent' : ''}">${ev.endMs ? esc(rem.text) : '待读时间'}</span>
+            <span class="ev-remain-pill ${rem.urgent ? 'urgent' : ''}">${ev.endMs ? esc(rem.text) : '进行中'}</span>
             <button class="btn btn-sm btn-gold" data-nav-route="${esc(ev.route)}">直达↗</button>
           </div>
         </div>
@@ -2194,6 +2194,7 @@
     root.querySelectorAll('[data-inv-tab]').forEach(btn => {
       btn.addEventListener('click', () => {
         invSubTab = btn.dataset.invTab;
+        invQuery = '';
         invUncap = 'all';
         invSort = 'default';
         render();
@@ -2293,47 +2294,15 @@
       });
     }
 
-    const syncWikiBtn = root.querySelector('#syncWikiEventsBtn');
-    if (syncWikiBtn) {
-      syncWikiBtn.addEventListener('click', async () => {
-        syncWikiBtn.textContent = '拉取中...';
-        const res = await sendMsg({ type: 'SYNC_WIKI_EVENTS' });
-        if (res.ok) {
-          syncWikiBtn.textContent = `已同步 ${res.count} 项✓`;
-          setTimeout(() => loadAll(), 300);
-        } else {
-          syncWikiBtn.textContent = '需先点右侧开 Wiki↗';
-        }
-      });
-    }
-
     const freshBtn = root.querySelector('#toggleFreshOnlyBtn');
     if (freshBtn) {
       freshBtn.addEventListener('click', () => { teamsFreshOnly = !teamsFreshOnly; render(); });
     }
 
-    const rescanBtn = root.querySelector('#forceRescanBtn');
-    if (rescanBtn) {
-      rescanBtn.addEventListener('click', async () => {
-        rescanBtn.textContent = '正在强制注入并汉化...';
-        const res = await sendMsg({ type: 'FORCE_INJECT_GAME' });
-        rescanBtn.textContent = res.ok ? `已注入 ${res.injected} 个游戏页 ✓` : '未找到已打开的游戏标签页';
-        setTimeout(() => loadAll(), 500);
-      });
-    }
     const settingsMiniBtn = root.querySelector('#settingsMiniBtn');
     if (settingsMiniBtn) settingsMiniBtn.addEventListener('click', () => switchMini(true));
     const previewGachaBtn = root.querySelector('#previewGachaBtn');
     if (previewGachaBtn) previewGachaBtn.addEventListener('click', openGachaEvalDrawer);
-
-    const syncBtn = root.querySelector('#syncCloudBtn');
-    if (syncBtn) {
-      syncBtn.addEventListener('click', async () => {
-        syncBtn.textContent = '同步中...';
-        await sendMsg({ type: 'SYNC_CLOUD' });
-        await loadAll();
-      });
-    }
   }
 
   function render() {

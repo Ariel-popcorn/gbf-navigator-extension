@@ -19,6 +19,12 @@
     ['light', '000010'],
     ['dark', '000001']
   ];
+  // 显式全零无限制筛选模板（防止 Cygames PHP 后端对空 filter:{} 回退使用玩家保存的游戏内筛选！）
+  const UNRESTRICTED_FILTER = {
+    npc: { 5: '00000', 6: '000000', 7: '00000', 18: '000', 24: [], 29: '0000000000', 64: '0000000000' },
+    weapon: { 5: '00000', 6: '000000', 8: '0000000000', 24: [] },
+    summon: { 5: '00000', 6: '000000', 24: [] }
+  };
   const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
   const emit = (payload) => {
@@ -278,13 +284,21 @@
           seen.add(val);
           const wrap = inp.closest('label, li, div');
           const lbl = (wrap?.textContent || inp.getAttribute('data-name') || '').replace(/\s+/g, ' ').trim();
-          const catEl = inp.closest('[class*="sub-category"]');
-          const catIdx = catEl ? Number((catEl.className.match(/sub-category-(\d+)/) || [])[1] || 0) : 0;
+          const catEl = inp.closest('[class*="sub-category"], [data-sub-category]');
+          let catIdx = 0;
+          if (catEl) {
+            const m = String(catEl.className || '').match(/sub-category[-_]?(\d+)/) || [];
+            catIdx = Number(catEl.getAttribute('data-sub-category') || m[1] || 0);
+            if (!catIdx && catEl.parentElement) {
+              const sibs = Array.from(catEl.parentElement.querySelectorAll(':scope > .prt-sub-category'));
+              const pos = sibs.indexOf(catEl);
+              if (pos >= 0) catIdx = pos + 1;
+            }
+          }
           items.push({ id: val, label: lbl || `系列#${val}`, cat: catIdx });
         }
         return items;
       };
-      // 尝试在脚本模板内部也解析（GBF 把弹窗 HTML 放在 <script type="text/template"> 里）
       const catalog = { npc: [], weapon: [], summon: [] };
       const scripts = doc.querySelectorAll('script[type="text/template"]');
       for (const sc of scripts) {
@@ -297,6 +311,20 @@
         if (sid.includes('npc') || sid.includes('chara')) catalog.npc = list;
         else if (sid.includes('summon')) catalog.summon = list;
         else if (sid.includes('weapon')) catalog.weapon = list;
+      }
+      // 兜底：若部分节点直接渲染在 DOM 而非 script[type="text/template"] 中
+      if (!catalog.npc.length && !catalog.weapon.length && !catalog.summon.length) {
+        for (const [k, sels] of [
+          ['npc', '[id*="npc"], [class*="npc"], [id*="chara"]'],
+          ['weapon', '[id*="weapon"], [class*="weapon"]'],
+          ['summon', '[id*="summon"], [class*="summon"]']
+        ]) {
+          const box = doc.querySelector(sels);
+          if (box) {
+            const list = parseSection(box);
+            if (list.length) catalog[k] = list;
+          }
+        }
       }
       if (catalog.npc.length || catalog.weapon.length || catalog.summon.length) return catalog;
     } catch {}
@@ -618,20 +646,22 @@
   async function fetchSpaceAllItems(kind, endpointBuilder, locLabel, maxPagesPerShard, progressCb) {
     const mapper = kind === 'npc' ? mapChar : kind === 'weapon' ? mapWeapon : mapSummon;
     const keyOf = (item) => (kind === 'npc' ? item.id : item.uid);
+    const baseFilter = UNRESTRICTED_FILTER[kind] || { 5: '00000', 6: '000000', 24: [] };
     const collected = new Map();
 
-    // Step 1: 锚定无筛选第 1 页拿官方真实总件数 options.number（不改用户游戏内筛选！）
-    const anchor = await callGameApi(endpointBuilder(1), 'POST', { sort: {}, filter: {}, status: 2 }, { suppressEmit: true });
+    // Step 1: 锚定无筛选第 1 页拿官方真实总件数 options.number（显式传全零筛选，不改用户游戏内筛选！）
+    const anchor = await callGameApi(endpointBuilder(1), 'POST', { sort: {}, filter: { ...baseFilter }, status: 2 }, { suppressEmit: true });
     if (!anchor.ok || !anchor.data) return { items: [], officialTotal: 0 };
     const officialTotal = Number(anchor.data?.options?.number ?? anchor.data?.number ?? 0);
     const anchorLast = Math.min(Number(anchor.data?.last || 1), maxPagesPerShard * 3);
     const anchorItems = extractListArray(anchor.data).map(x => mapper(x, locLabel, '')).filter(Boolean);
     if (officialTotal === 0 && anchorItems.length === 0) return { items: [], officialTotal: 0 };
 
-    // Step 2: 6 属性互斥分片遍历（总页数≈无筛选总页数，同时 100% 精准打上真实属性 el！）
+    // Step 2: 6 属性互斥分片遍历（显式清零 RARITY/SERIES/WEAPON_TYPE，同时 100% 精准打上真实属性 el！）
     let donePages = 0;
     for (const [elKey, mask] of ATTR_SHARDS) {
-      const r1 = await callGameApi(endpointBuilder(1), 'POST', { sort: {}, filter: { 6: mask }, status: 2 }, { suppressEmit: true, overrideEl: elKey, overrideLoc: locLabel });
+      const shardFilter = { ...baseFilter, 6: mask };
+      const r1 = await callGameApi(endpointBuilder(1), 'POST', { sort: {}, filter: shardFilter, status: 2 }, { suppressEmit: true, overrideEl: elKey, overrideLoc: locLabel });
       if (!r1.ok || !r1.data) continue;
       const arr1 = extractListArray(r1.data);
       for (const raw of arr1) {
@@ -643,7 +673,7 @@
       if (progressCb) progressCb(donePages, collected.size, officialTotal, elKey);
       for (let p = 2; p <= lastP; p++) {
         await sleep(110);
-        const rp = await callGameApi(endpointBuilder(p), 'POST', { sort: {}, filter: { 6: mask }, status: 2 }, { suppressEmit: true, overrideEl: elKey, overrideLoc: locLabel });
+        const rp = await callGameApi(endpointBuilder(p), 'POST', { sort: {}, filter: shardFilter, status: 2 }, { suppressEmit: true, overrideEl: elKey, overrideLoc: locLabel });
         if (!rp.ok || !rp.data) break;
         const arrP = extractListArray(rp.data);
         if (arrP.length === 0) break;
@@ -665,7 +695,7 @@
       for (let p = 2; p <= anchorLast; p++) {
         if (collected.size >= officialTotal) break;
         await sleep(110);
-        const rp = await callGameApi(endpointBuilder(p), 'POST', { sort: {}, filter: {}, status: 2 }, { suppressEmit: true, overrideLoc: locLabel });
+        const rp = await callGameApi(endpointBuilder(p), 'POST', { sort: {}, filter: { ...baseFilter }, status: 2 }, { suppressEmit: true, overrideLoc: locLabel });
         if (!rp.ok || !rp.data) break;
         const arrP = extractListArray(rp.data);
         if (arrP.length === 0) break;
@@ -735,11 +765,14 @@
       await callGameApi('quest/content/index', 'GET');
       await sleep(140);
       const mpEvs = mp?.data?.data ? parseEventsFromHtml(mp.data.data) : [];
-      for (const ev of mpEvs.slice(0, 3)) {
+      for (const ev of mpEvs.slice(0, 4)) {
         if (!ev.endMs && /^event\//i.test(ev.route)) {
           const slug = ev.route.replace(/^event\//i, '');
           const r1 = await callGameApi(`${slug}/top/content/index`, 'GET');
           if (!r1.ok) { await sleep(140); await callGameApi(`${slug}/top/content/newindex`, 'GET'); }
+          await sleep(140);
+        } else if (!ev.endMs && /^skyscope_campaign\//i.test(ev.route)) {
+          await callGameApi(`${ev.route}/content/index`, 'GET');
           await sleep(140);
         }
       }
@@ -888,11 +921,13 @@
   async function runLiveServerFilter(req) {
     const { reqId, kind, filterObj, locFilter } = req || {};
     if (!reqId || !['npc', 'weapon', 'summon'].includes(kind)) return;
+    const baseFilter = UNRESTRICTED_FILTER[kind] || { 5: '00000', 6: '000000', 24: [] };
+    const effectiveFilter = { ...baseFilter, ...(filterObj || {}) };
     const matchedIds = new Set();
     const matchedUids = new Set();
 
     const scanEndpoint = async (endpointBuilder, maxP = 25) => {
-      const r1 = await callGameApi(endpointBuilder(1), 'POST', { sort: {}, filter: filterObj || {}, status: 2 }, { suppressEmit: true });
+      const r1 = await callGameApi(endpointBuilder(1), 'POST', { sort: {}, filter: effectiveFilter, status: 2 }, { suppressEmit: true });
       if (!r1.ok || !r1.data) return;
       const collect = (arr) => {
         for (const it of arr) {
@@ -906,7 +941,7 @@
       const lastP = Math.min(Number(r1.data?.last || 1), maxP);
       for (let p = 2; p <= lastP; p++) {
         await sleep(85);
-        const rp = await callGameApi(endpointBuilder(p), 'POST', { sort: {}, filter: filterObj || {}, status: 2 }, { suppressEmit: true });
+        const rp = await callGameApi(endpointBuilder(p), 'POST', { sort: {}, filter: effectiveFilter, status: 2 }, { suppressEmit: true });
         if (!rp.ok || !rp.data) break;
         const arr = extractListArray(rp.data);
         if (arr.length === 0) break;

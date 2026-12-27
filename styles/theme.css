@@ -839,9 +839,14 @@ body.is-mini .mini-shell {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   padding: 10px 12px;
   background: var(--bg-chrome);
   border-bottom: 1px solid var(--border-gold);
+}
+.drawer-head button {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .drawer-body {
   padding: 10px;
