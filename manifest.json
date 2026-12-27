@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "GBF 领航员 · Navigator",
   "short_name": "GBF领航员",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "专为 GBF Accelerator Browser 打造的伴侣插件：内置BLHXFY v2.9.5自动汉化、单一数据源实时仓库同步、游戏同款多维筛选与0-6★明细、2025-2026五阶段新手→终局权威缺口阶梯、六属实盘联动指南与真实卡池UP评估。",
   "icons": {
     "16": "assets/icon-16.png",

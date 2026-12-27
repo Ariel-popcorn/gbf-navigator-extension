@@ -1,9 +1,8 @@
-// GBF 领航员 · 灰机中文 Wiki（gbf.huijiwiki.com）实时活动时间表读取器 v1.6.1
-// 彻底解决时间缺失：
-//   1. 同源调用灰机 MediaWiki API 读取《活动/2026》（与《首页》）的原始 {{活动列表}} 源码，直接提取官方维护的
-//      中文活动名 + start(北京时间) + end(北京时间) + comment(有利属性等) —— 100% 精确到分钟！
-//   2. 同步扫描渲染后 DOM 的 [data-start]/[data-end]/倒计时节点兜底
-//   3. 严格过滤：只保留当前正在进行中（startMs <= now <= endMs）且非 10 年常驻占位符的活动
+// GBF 领航员 · 灰机中文 Wiki（gbf.huijiwiki.com）实时活动时间表读取器 v2.2.0
+// 彻底修复：
+//   1. 永远同时合并《活动/年份》+《首页》+ 全部首页活动子模板 + 页面倒计时 DOM（绝不因抓到 1 条就跳过其他活动！）
+//   2. 清洗 MediaWiki '''粗体''' / ''斜体'' 残留标记
+//   3. 绝不用空数组 [] 覆盖已保存的有效活动缓存（访问其他 Wiki 词条页时保持已有活动倒计时不丢失！）
 (() => {
   if (window.__GBF_NAV_WIKI_LOADED__) return;
   window.__GBF_NAV_WIKI_LOADED__ = true;
@@ -14,7 +13,7 @@
     if (/古战场|古戦場|团战/i.test(s)) return '古战场';
     if (/四象/i.test(s)) return '四象降临';
     if (/公会战|勇武|公会/i.test(s)) return '公会战';
-    if (/复刻|復刻/i.test(s)) return '复刻活动';
+    if (/复刻|復刻|供奉大祭|年年岁岁/i.test(s)) return '复刻活动';
     if (/击灭|撃滅|讨灭|討滅/i.test(s)) return '刷取活动';
     if (/转世|沙盒|外传|外伝/i.test(s)) return '转世沙盒';
     if (/任务|训练|特别训练|天空/i.test(s)) return '任务活动';
@@ -22,7 +21,6 @@
     return '剧情活动';
   }
 
-  // 解析灰机 {{活动列表}} 北京时间（UTC+8）：YYYY-MM-DD HH:MM 或 YYYY-MM-DD
   function parseBjtTime(str, isEnd) {
     const m = String(str || '').trim().match(/(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?(?:[\sT]+(\d{1,2}):(\d{2}))?/);
     if (!m) return 0;
@@ -47,15 +45,15 @@
     return String(v || '')
       .replace(/<!--[\s\S]*?-->/g, '')
       .replace(/\[\[(?:[^|\]]+\|)?([^\]]+)\]\]/g, '$1')
+      .replace(/'''+/g, '')
+      .replace(/''/g, '')
       .replace(/<[^>]+>/g, '')
+      .replace(/\s+/g, ' ')
       .trim();
   }
 
-  // 解析 {{活动列表 |page=... |title=... |start=... |end=... }} 模板块
-  function parseActivityTemplates(wikitext) {
+  function parseActivityTemplates(wikitext, seenMap) {
     const now = Date.now();
-    const out = [];
-    const seen = new Set();
     const rx = /\{\{\s*活动列表[^\n|}]*([\s\S]*?)\}\}/g;
     let m;
     while ((m = rx.exec(wikitext || ''))) {
@@ -72,19 +70,17 @@
       const startMs = parseBjtTime(fields.start, false);
       const endMs = parseBjtTime(fields.end, true);
       if (!startMs || !endMs) continue;
-      // 跳过已结束、未开始、以及灰机"10年后代表未知结束时间"的常驻条目
       if (now < startMs || now > endMs) continue;
       if (endMs - startMs > 180 * 86400000) continue;
 
       const rawName = fields.title || fields.page || fields.ph_text || fields.name || '';
       if (!rawName || !/[\u4e00-\u9fa5]/.test(rawName)) continue;
-      const comment = fields.comment || '';
-      const key = `${rawName}_${endMs}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
+      const comment = fields.comment && fields.comment !== rawName ? fields.comment : '';
+      const key = `${rawName.replace(/\s+/g, '')}_${Math.round(endMs / 60000)}`;
+      if (seenMap.has(key)) continue;
 
       const pageTarget = fields.link || fields.page || fields.title || rawName;
-      out.push({
+      seenMap.set(key, {
         name: rawName.slice(0, 32),
         comment: comment.slice(0, 28),
         kind: classifyZhEvent(rawName, comment),
@@ -96,14 +92,10 @@
         url: `https://gbf.huijiwiki.com/wiki/${encodeURIComponent(pageTarget.replace(/\s+/g, '_'))}`
       });
     }
-    return out;
   }
 
-  // 兜底：直接扫描已渲染 DOM 中的 data-start / data-end / 倒计时卡片
-  function parseRenderedDomFallback() {
+  function parseRenderedDomFallback(seenMap) {
     const now = Date.now();
-    const out = [];
-    const seen = new Set();
     const nodes = document.querySelectorAll('[data-end], [data-endtime], [data-start], .event-card, .activity-item, .huiji-countdown');
     for (const el of nodes) {
       const startAttr = el.getAttribute('data-start') || el.getAttribute('data-starttime') || '';
@@ -115,10 +107,11 @@
       const container = el.closest('div, li, tr, section') || el;
       const a = container.querySelector('a[href*="/wiki/"]');
       const img = container.querySelector('img[alt]');
-      const title = (a?.getAttribute('title') || a?.textContent || img?.getAttribute('alt') || '').trim();
-      if (!title || !/[\u4e00-\u9fa5]/.test(title) || seen.has(title)) continue;
-      seen.add(title);
-      out.push({
+      const title = cleanWikiVal(a?.getAttribute('title') || a?.textContent || img?.getAttribute('alt') || '');
+      if (!title || !/[\u4e00-\u9fa5]/.test(title)) continue;
+      const key = `${title.replace(/\s+/g, '')}_${Math.round(endMs / 60000)}`;
+      if (seenMap.has(key)) continue;
+      seenMap.set(key, {
         name: title.slice(0, 32),
         comment: '',
         kind: classifyZhEvent(title, ''),
@@ -130,7 +123,6 @@
         url: a ? new URL(a.getAttribute('href'), location.origin).href : location.href
       });
     }
-    return out;
   }
 
   async function fetchWikitextPages(titles) {
@@ -149,25 +141,31 @@
   async function runSync() {
     if (!location.hostname.includes('huijiwiki')) return;
     const year = new Date().getFullYear();
-    const titles = [`活动/${year}`, '首页', `Template:首页/活动`, `活动/${year + 1}`];
-    const wt = await fetchWikitextPages(titles);
+    const seenMap = new Map();
 
-    let events = parseActivityTemplates(wt);
-    // 如果首页 transclude 了其他活动子模板（例如 {{首页/活动列表}} 或 {{活动/2026}}），自动二次拉取！
-    if (events.length === 0 && wt) {
-      const transcludes = [...wt.matchAll(/\{\{\s*([^|}#:\n]*(?:活动|日程|Schedule|Event)[^|}#:\n]*)\s*(?:\||\}\})/gi)].map(x => x[1].trim());
+    // 永远同时拉取 活动/年份 + 首页 + 常见首页活动子模板，彻底解决“抓到 1 条就跳过其他活动”的 Bug！
+    const baseTitles = [`活动/${year}`, '首页', 'Template:首页/活动', 'Template:首页/近期活动', `活动/${year + 1}`];
+    const wt1 = await fetchWikitextPages(baseTitles);
+    parseActivityTemplates(wt1, seenMap);
+
+    // 无论 wt1 抓到几条，只要首页引用了其他活动子模板，全部一并拉取合并！
+    if (wt1) {
+      const transcludes = [...wt1.matchAll(/\{\{\s*([^|}#:\n]*(?:活动|日程|Schedule|Event)[^|}#:\n]*)\s*(?:\||\}\})/gi)]
+        .map(x => x[1].trim())
+        .filter(t => !/^活动列表/.test(t));
       if (transcludes.length > 0) {
-        const extraTitles = [...new Set(transcludes.map(t => t.startsWith('活动/') || t.startsWith(':') ? t.replace(/^:/, '') : `Template:${t}`))].slice(0, 6);
+        const extraTitles = [...new Set(transcludes.map(t => (t.startsWith('活动/') || t.startsWith(':')) ? t.replace(/^:/, '') : `Template:${t}`))].slice(0, 8);
         const wt2 = await fetchWikitextPages(extraTitles);
-        events = parseActivityTemplates(wt2);
+        parseActivityTemplates(wt2, seenMap);
       }
     }
-    if (events.length === 0) {
-      events = parseRenderedDomFallback();
-    }
 
-    // 按结束时间从近到远排序（快结束的放最上面提醒！）
-    events.sort((a, b) => a.endMs - b.endMs);
+    // 同时合并页面已渲染 DOM 中的倒计时节点
+    parseRenderedDomFallback(seenMap);
+
+    const events = Array.from(seenMap.values()).sort((a, b) => a.endMs - b.endMs);
+    // 关键保护：如果本次访问的非活动页未解析出活动，绝不发空数组清空旧缓存！
+    if (events.length === 0) return;
 
     chrome.runtime.sendMessage({
       type: 'SAVE_WIKI_EVENTS',

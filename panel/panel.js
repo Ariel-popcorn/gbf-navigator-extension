@@ -12,7 +12,12 @@
     if (kind === 'char' && id && IDX.charDict?.[id]?.zh) return IDX.charDict[id].zh;
     if (kind === 'weapon' && id && IDX.weaponDict?.[id]) return IDX.weaponDict[id];
     if (kind === 'summon' && id && IDX.summonDict?.[id]) return IDX.summonDict[id];
-    return fallbackName || id || '';
+    if (fallbackName && String(fallbackName) !== String(id)) return fallbackName;
+    if (id) {
+      const pfx = kind === 'char' ? '角色' : kind === 'weapon' ? '武器' : kind === 'summon' ? '召唤' : '道具';
+      return `${pfx} #${id}`;
+    }
+    return '';
   }
 
   function formatEventRemain(endMs) {
@@ -44,6 +49,116 @@
   let invSort = 'default'; // 'default' | 'count' | 'uncap' | 'level' | 'gw'
   let invOnlyOwned = true;
   let teamsFreshOnly = true; // 默认严格只看近 2 年（当前年份-1 ~ 当前年份，即 2025-2026）时效核验攻略！
+
+  // ── 1:1 游戏内完整多页签筛选状态（严格对照 12 张截图 + Cygames 官方 DATA_ID 协议）──
+  const makeEmptyIgf = () => ({
+    rarities: new Set(),    // 1..4 (N/R/SR/SSR)
+    elements: new Set(),    // 'fire'..'dark'
+    weaponKinds: new Set(), // 1..10 (weapon)
+    specialties: new Set(), // 0..9 (npc DATA_ID=29)
+    series: new Set(),      // numeric series_id (DATA_ID=24)
+    styles: new Set(),      // 0..4 (npc DATA_ID=7)
+    races: new Set(),       // 0..9 (npc DATA_ID=64)
+    genders: new Set(),     // 0..2 (npc DATA_ID=18)
+    uncap: 'all'            // 'all'|'unmax'|'5plus'|'4'|'3'|'low'
+  });
+  const igfState = { npc: makeEmptyIgf(), weapon: makeEmptyIgf(), summon: makeEmptyIgf() };
+  const igfServerResult = { npc: null, weapon: null, summon: null }; // { key, loading, offline, matchedIds: Set, matchedUids: Set }
+  const igfCache = new Map();
+  let igfDrawerTab = 'basic'; // 'basic' | 'series' | 'other'
+  let igfWeaponCat = 1;       // 1 | 2 | 3
+
+  function subTabToKind(sub) {
+    return sub === 'chars' ? 'npc' : sub === 'weapons' ? 'weapon' : sub === 'summons' ? 'summon' : '';
+  }
+
+  function countActiveIgf(kind) {
+    const f = igfState[kind];
+    if (!f) return 0;
+    return f.rarities.size + f.elements.size + f.weaponKinds.size + f.specialties.size + f.series.size + f.styles.size + f.races.size + f.genders.size + (f.uncap !== 'all' ? 1 : 0);
+  }
+
+  function hasServerOnlyIgf(kind) {
+    const f = igfState[kind];
+    if (!f) return false;
+    return f.series.size > 0 || f.specialties.size > 0 || f.styles.size > 0 || f.races.size > 0 || f.genders.size > 0;
+  }
+
+  function buildOfficialDataIdFilter(kind, f) {
+    const out = {};
+    const cfg = CAT.inGameFilters || {};
+    if (f.rarities.size > 0) {
+      const bits = [0, 0, 0, 0, 0];
+      for (const r of (cfg.rarities?.[kind] || [])) if (f.rarities.has(r.val)) bits[r.idx] = 1;
+      out[5] = bits.join('');
+    }
+    if (f.elements.size > 0) {
+      const bits = [0, 0, 0, 0, 0, 0];
+      for (const e of (cfg.elements || [])) if (f.elements.has(e.key)) bits[e.idx] = 1;
+      out[6] = bits.join('');
+    }
+    if (kind === 'weapon' && f.weaponKinds.size > 0) {
+      const bits = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+      for (const k of f.weaponKinds) if (k >= 1 && k <= 10) bits[k - 1] = 1;
+      out[8] = bits.join('');
+    }
+    if (kind === 'npc' && f.specialties.size > 0) {
+      const bits = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+      for (const idx of f.specialties) if (idx >= 0 && idx <= 9) bits[idx] = 1;
+      out[29] = bits.join('');
+    }
+    if (kind === 'npc' && f.styles.size > 0) {
+      const bits = [0, 0, 0, 0, 0];
+      for (const idx of f.styles) if (idx >= 0 && idx <= 4) bits[idx] = 1;
+      out[7] = bits.join('');
+    }
+    if (kind === 'npc' && f.races.size > 0) {
+      const bits = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+      for (const idx of f.races) if (idx >= 0 && idx <= 9) bits[idx] = 1;
+      out[64] = bits.join('');
+    }
+    if (kind === 'npc' && f.genders.size > 0) {
+      const bits = [0, 0, 0];
+      for (const idx of f.genders) if (idx >= 0 && idx <= 2) bits[idx] = 1;
+      out[18] = bits.join('');
+    }
+    if (f.series.size > 0) {
+      out[24] = Array.from(f.series).sort((a, b) => a - b);
+    }
+    return out;
+  }
+
+  async function applyServerFilterIfNeeded(kind) {
+    const f = igfState[kind];
+    if (!f || !hasServerOnlyIgf(kind)) {
+      igfServerResult[kind] = null;
+      return;
+    }
+    const filterObj = buildOfficialDataIdFilter(kind, f);
+    const cacheKey = `${kind}_${invLocFilter}_${JSON.stringify(filterObj)}`;
+    const cached = igfCache.get(cacheKey);
+    if (cached && (Date.now() - cached.at) < 10 * 60 * 1000) {
+      igfServerResult[kind] = cached.val;
+      return;
+    }
+    igfServerResult[kind] = { key: cacheKey, loading: true, offline: false, matchedIds: null, matchedUids: null };
+    render();
+    const res = await sendMsg({ type: 'RUN_LIVE_FILTER', req: { kind, filterObj, locFilter: invLocFilter } });
+    if (res && res.ok) {
+      const val = {
+        key: cacheKey,
+        loading: false,
+        offline: false,
+        matchedIds: new Set(res.matchedIds || []),
+        matchedUids: new Set(res.matchedUids || [])
+      };
+      igfCache.set(cacheKey, { at: Date.now(), val });
+      igfServerResult[kind] = val;
+    } else {
+      igfServerResult[kind] = { key: cacheKey, loading: false, offline: true, reason: res?.reason || '未连接游戏页，仅启用本地基础筛选', matchedIds: null, matchedUids: null };
+    }
+    render();
+  }
 
   const CUR_YEAR = new Date().getFullYear();
   const MIN_FRESH_YEAR = CUR_YEAR - 1;
@@ -199,11 +314,20 @@
     const kindColor = (k) => /神灭|古战|四象|公会|刷取/.test(k) ? '#ff9c9c' : /复刻|剧情/.test(k) ? '#8ed0ff' : '#e5c372';
 
     const matchedLiveRoutes = new Set();
+    const isCompatibleEvKind = (wk, lk, route) => {
+      if (wk === lk) return true;
+      const storyPair = new Set(['剧情活动', '复刻活动', '刷取活动']);
+      if (storyPair.has(wk) && storyPair.has(lk)) return true;
+      if (wk === '神灭战' && /godslayer|exo/i.test(route || '')) return true;
+      return false;
+    };
     const wikiEvHtml = wikiEvs.map(ev => {
       const rem = formatEventRemain(ev.endMs);
-      const matchLive = liveEvs.find(le => le.kind === ev.kind && !matchedLiveRoutes.has(le.route));
+      const matchLive = liveEvs.find(le => !matchedLiveRoutes.has(le.route) && isCompatibleEvKind(ev.kind, le.kind, le.route));
       if (matchLive) matchedLiveRoutes.add(matchLive.route);
       const durDays = ev.totalDays || (ev.startMs ? Math.max(1, Math.round((ev.endMs - ev.startMs) / 86400000)) : 0);
+      const cleanComment = String(ev.comment || '').replace(/'''+/g, '').replace(/''/g, '').trim();
+      const showComment = cleanComment && cleanComment !== ev.name;
       return `
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:6px 0;border-bottom:1px solid rgba(43,61,87,0.45);">
           <div style="min-width:0;flex:1;">
@@ -212,7 +336,7 @@
               <a href="${esc(ev.url)}" target="_blank" rel="noopener">${esc(ev.name)} ↗</a>
             </div>
             <div style="font-size:10px;color:var(--text-muted);margin-top:2px;">
-              ${esc(ev.schedule)}${durDays ? `（共开 ${durDays} 天）` : ''}${ev.comment ? ` · ${esc(ev.comment)}` : ''}
+              ${esc(ev.schedule)}${durDays ? `（共开 ${durDays} 天）` : ''}${showComment ? ` · ${esc(cleanComment)}` : ''}
             </div>
           </div>
           <div style="display:flex;align-items:center;gap:4px;white-space:nowrap;">
@@ -738,8 +862,10 @@
 
     let listHtml = '';
 
+    const isStashLoc = (loc) => Boolean(loc && loc !== '背包');
     if (invSubTab === 'chars') {
-      // 合并：已真实采集的角色 + 图鉴 271 核心角色（支持游戏同款多维筛选：属性 / 稀有度 / 练度突破 / 持有状态 / 排序）
+      const f = igfState.npc;
+      const srv = igfServerResult.npc;
       const merged = new Map();
       for (const [id, c] of Object.entries(IDX.charDict || {})) {
         const defaultRar = id.startsWith('304') ? 4 : id.startsWith('303') ? 3 : 2;
@@ -756,7 +882,7 @@
         merged.set(id, {
           id,
           name: prev?.name || resolveZhName('char', id, c.name),
-          en: prev?.en || c.name || '',
+          en: prev?.en || (c.name && c.name !== id ? c.name : ''),
           el: c.el || prev?.el || '',
           rarity: Number(c.rarity || prev?.rarity || (id.startsWith('304') ? 4 : id.startsWith('303') ? 3 : 2)),
           gw: prev?.gw || '',
@@ -769,12 +895,16 @@
       }
       let rows = Array.from(merged.values());
       if (invOnlyOwned) rows = rows.filter(r => r.owned);
-      if (invElement !== 'all') rows = rows.filter(r => r.el === invElement);
-      if (invRarity !== 'all') rows = rows.filter(r => String(r.rarity) === invRarity);
-      if (invUncap === 'unmax') rows = rows.filter(r => r.owned && r.maxLevel > 0 && r.level < r.maxLevel);
-      else if (invUncap === '5plus') rows = rows.filter(r => r.uncap >= 5);
-      else if (invUncap === '4') rows = rows.filter(r => r.uncap === 4);
-      else if (invUncap === 'low') rows = rows.filter(r => r.uncap <= 3);
+      if (f.elements.size > 0) rows = rows.filter(r => f.elements.has(r.el));
+      else if (invElement !== 'all') rows = rows.filter(r => r.el === invElement);
+      if (f.rarities.size > 0) rows = rows.filter(r => f.rarities.has(r.rarity));
+      else if (invRarity !== 'all') rows = rows.filter(r => String(r.rarity) === invRarity);
+      const effUncap = f.uncap !== 'all' ? f.uncap : invUncap;
+      if (effUncap === 'unmax') rows = rows.filter(r => r.owned && r.maxLevel > 0 && r.level < r.maxLevel);
+      else if (effUncap === '5plus') rows = rows.filter(r => r.uncap >= 5);
+      else if (effUncap === '4') rows = rows.filter(r => r.uncap === 4);
+      else if (effUncap === 'low') rows = rows.filter(r => r.uncap <= 3);
+      if (srv && srv.matchedIds && !srv.loading) rows = rows.filter(r => srv.matchedIds.has(String(r.id)));
       if (q) rows = rows.filter(r => `${r.name} ${r.en} ${r.id}`.toLowerCase().includes(q));
 
       if (invSort === 'level') rows.sort((a, b) => b.level - a.level || b.uncap - a.uncap);
@@ -782,7 +912,13 @@
       else rows.sort((a, b) => Number(b.owned) - Number(a.owned) || (parseFloat(b.gw || 0) - parseFloat(a.gw || 0)) || b.rarity - a.rarity || b.level - a.level);
 
       const rarTag = (r) => r === 4 ? 'SSR' : r === 3 ? 'SR' : 'R';
-      listHtml = (rows.length > 0 ? `<div style="font-size:10px;color:var(--text-muted);padding:0 2px 4px;">筛选命中 ${rows.length} 名角色（展示前 80 名）</div>` : '') +
+      const srvNote = srv?.loading
+        ? `<div class="box accent-cyan" style="padding:5px 8px;font-size:10.5px;">正在向游戏查询官方系列/得意武器/种族筛选结果...</div>`
+        : srv?.offline
+          ? `<div class="box dashed-gold" style="padding:5px 8px;font-size:10px;color:var(--text-gold);">${esc(srv.reason)}</div>`
+          : (srv?.matchedIds ? `<div style="font-size:10px;color:#7af0b3;padding:0 2px 3px;">✓ 已按游戏官方协议精准筛选（命中 ${rows.length} 名）</div>` : '');
+
+      listHtml = srvNote + (rows.length > 0 ? `<div style="font-size:10px;color:var(--text-muted);padding:0 2px 4px;">筛选命中 ${rows.length} 名角色（展示前 80 名）</div>` : '') +
         (rows.slice(0, 80).map(r => {
           const icon = gbfCdnIcon('char', r.id);
           const liveRec = inv.chars[r.id] || {};
@@ -800,18 +936,27 @@
               </div>
             </div>
           `;
-        }).join('') || `<div class="box" style="color:var(--text-muted);text-align:center;">当前筛选条件下无匹配角色（可切回「全」属性或「全部图鉴」查看）</div>`);
+        }).join('') || `<div class="box" style="color:var(--text-muted);text-align:center;">当前筛选条件下无匹配角色（点「筛选」可调整或全部重置）</div>`);
     } else if (invSubTab === 'weapons') {
+      const f = igfState.weapon;
+      const srv = igfServerResult.weapon;
       let rows = Object.values(inv.weapons || {});
-      if (invLocFilter === 'bag') rows = rows.filter(r => !r.loc || r.loc === '背包');
-      else if (invLocFilter === 'stash') rows = rows.filter(r => r.loc && r.loc.includes('仓库'));
-      if (invElement !== 'all') rows = rows.filter(r => r.el === invElement);
-      if (invRarity !== 'all') rows = rows.filter(r => String(r.rarity || 4) === invRarity);
-      if (invWeaponKind > 0) rows = rows.filter(r => Number(r.kind || 0) === invWeaponKind);
-      if (invUncap === '5plus') rows = rows.filter(r => Number(r.uncap || 0) >= 5);
-      else if (invUncap === '4') rows = rows.filter(r => Number(r.uncap || 0) === 4);
-      else if (invUncap === '3') rows = rows.filter(r => Number(r.uncap || 0) === 3);
-      else if (invUncap === 'low') rows = rows.filter(r => Number(r.uncap || 0) <= 2);
+      if (invLocFilter === 'bag') rows = rows.filter(r => !isStashLoc(r.loc));
+      else if (invLocFilter === 'stash') rows = rows.filter(r => isStashLoc(r.loc));
+      if (f.elements.size > 0) rows = rows.filter(r => f.elements.has(r.el));
+      else if (invElement !== 'all') rows = rows.filter(r => r.el === invElement);
+      if (f.rarities.size > 0) rows = rows.filter(r => f.rarities.has(Number(r.rarity || 4)));
+      else if (invRarity !== 'all') rows = rows.filter(r => String(r.rarity || 4) === invRarity);
+      if (f.weaponKinds.size > 0) rows = rows.filter(r => f.weaponKinds.has(Number(r.kind || 0)));
+      else if (invWeaponKind > 0) rows = rows.filter(r => Number(r.kind || 0) === invWeaponKind);
+      const effUncap = f.uncap !== 'all' ? f.uncap : invUncap;
+      if (effUncap === '5plus') rows = rows.filter(r => Number(r.uncap || 0) >= 5);
+      else if (effUncap === '4') rows = rows.filter(r => Number(r.uncap || 0) === 4);
+      else if (effUncap === '3') rows = rows.filter(r => Number(r.uncap || 0) === 3);
+      else if (effUncap === 'low') rows = rows.filter(r => Number(r.uncap || 0) <= 2);
+      if (srv && srv.matchedIds && !srv.loading) {
+        rows = rows.filter(r => srv.matchedUids.has(String(r.uid)) || srv.matchedIds.has(String(r.id)));
+      }
       if (q) rows = rows.filter(r => `${resolveZhName('weapon', r.id, r.name)} ${r.name} ${r.id} ${r.loc || ''}`.toLowerCase().includes(q));
 
       const grouped = new Map();
@@ -824,7 +969,7 @@
         }
         const g = grouped.get(w.id);
         g.items.push(w);
-        if (!w.loc || w.loc === '背包') g.bagCnt++; else g.stashCnt++;
+        if (!isStashLoc(w.loc)) g.bagCnt++; else g.stashCnt++;
         g.maxUncap = Math.max(g.maxUncap, Number(w.uncap || 0));
         g.maxLv = Math.max(g.maxLv, Number(w.level || 0));
       }
@@ -834,7 +979,13 @@
       else species.sort((a, b) => b.items.length - a.items.length || b.maxUncap - a.maxUncap || b.maxLv - a.maxLv);
 
       const kindNameOf = (k) => (CAT.weaponKinds || []).find(x => x.id === k)?.label || '';
-      listHtml = species.length > 0
+      const srvNote = srv?.loading
+        ? `<div class="box accent-cyan" style="padding:5px 8px;font-size:10.5px;">正在向游戏查询官方武器系列筛选结果（含全部仓库）...</div>`
+        : srv?.offline
+          ? `<div class="box dashed-gold" style="padding:5px 8px;font-size:10px;color:var(--text-gold);">${esc(srv.reason)}</div>`
+          : (srv?.matchedIds ? `<div style="font-size:10px;color:#7af0b3;padding:0 2px 3px;">✓ 已按游戏官方武器系列精准筛选</div>` : '');
+
+      listHtml = srvNote + (species.length > 0
         ? `<div style="font-size:10px;color:var(--text-muted);padding:2px 2px 4px;">共 ${species.length} 种 / ${rows.length} 把 · <strong>点击任意一种武器查看 0★~5★ 突破数量明细</strong></div>` +
           species.slice(0, 100).map(g => {
             const icon = gbfCdnIcon('weapon_m', g.id);
@@ -844,7 +995,7 @@
               <div class="inv-row is-clickable" data-species-kind="weapon" data-species-id="${esc(g.id)}" title="点击查看该武器的各突破等级（0★~5★）与位置明细">
                 <img class="inv-thumb-wide" src="${icon}" onerror="this.src='${assetUrl('assets/icon-48.png')}'" alt="" />
                 <div style="flex:1;min-width:0;">
-                  <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${dynamicHoverSpan({ kind: '武器', id: g.id, name: g.zhName, sub: `${kLbl}共 ${g.items.length} 把 · ${locText} · 最高 ${g.maxUncap}★ Lv${g.maxLv}`, desc: g.origName !== g.zhName ? g.origName : `武器ID: ${g.id}`, icon })}</div>
+                  <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${dynamicHoverSpan({ kind: '武器', id: g.id, name: g.zhName, sub: `${kLbl}共 ${g.items.length} 把 · ${locText} · 最高 ${g.maxUncap}★ Lv${g.maxLv}`, desc: g.origName && g.origName !== g.zhName ? g.origName : `武器ID: ${g.id}`, icon })}</div>
                   <div style="font-size:10px;color:var(--text-muted);">${kLbl}${locText} ｜ 最高 ${g.maxUncap}★ Lv${g.maxLv}</div>
                 </div>
                 <div style="display:flex;align-items:center;gap:4px;">
@@ -855,18 +1006,26 @@
             `;
           }).join('')
         : `<div class="box dashed-gold" style="text-align:center;font-size:11px;">
-             当前筛选条件下无匹配武器（若刚升级 v2.0.0 需识别武器种，点上方 <strong>[⚡ 一键读取]</strong> 刷新一次即可）。
-           </div>`;
+             当前筛选条件下无匹配武器（点「筛选」重置条件，或点上方 <strong>[⚡ 一键读取]</strong> 同步全背包与全仓库）。
+           </div>`);
     } else if (invSubTab === 'summons') {
+      const f = igfState.summon;
+      const srv = igfServerResult.summon;
       let rows = Object.values(inv.summons || {});
-      if (invLocFilter === 'bag') rows = rows.filter(r => !r.loc || r.loc === '背包');
-      else if (invLocFilter === 'stash') rows = rows.filter(r => r.loc && r.loc.includes('仓库'));
-      if (invElement !== 'all') rows = rows.filter(r => r.el === invElement);
-      if (invRarity !== 'all') rows = rows.filter(r => String(r.rarity || 4) === invRarity);
-      if (invUncap === '5plus') rows = rows.filter(r => Number(r.uncap || 0) >= 5);
-      else if (invUncap === '4') rows = rows.filter(r => Number(r.uncap || 0) === 4);
-      else if (invUncap === '3') rows = rows.filter(r => Number(r.uncap || 0) === 3);
-      else if (invUncap === 'low') rows = rows.filter(r => Number(r.uncap || 0) <= 2);
+      if (invLocFilter === 'bag') rows = rows.filter(r => !isStashLoc(r.loc));
+      else if (invLocFilter === 'stash') rows = rows.filter(r => isStashLoc(r.loc));
+      if (f.elements.size > 0) rows = rows.filter(r => f.elements.has(r.el));
+      else if (invElement !== 'all') rows = rows.filter(r => r.el === invElement);
+      if (f.rarities.size > 0) rows = rows.filter(r => f.rarities.has(Number(r.rarity || 4)));
+      else if (invRarity !== 'all') rows = rows.filter(r => String(r.rarity || 4) === invRarity);
+      const effUncap = f.uncap !== 'all' ? f.uncap : invUncap;
+      if (effUncap === '5plus') rows = rows.filter(r => Number(r.uncap || 0) >= 5);
+      else if (effUncap === '4') rows = rows.filter(r => Number(r.uncap || 0) === 4);
+      else if (effUncap === '3') rows = rows.filter(r => Number(r.uncap || 0) === 3);
+      else if (effUncap === 'low') rows = rows.filter(r => Number(r.uncap || 0) <= 2);
+      if (srv && srv.matchedIds && !srv.loading) {
+        rows = rows.filter(r => srv.matchedUids.has(String(r.uid)) || srv.matchedIds.has(String(r.id)));
+      }
       if (q) rows = rows.filter(r => `${resolveZhName('summon', r.id, r.name)} ${r.name} ${r.id} ${r.loc || ''}`.toLowerCase().includes(q));
 
       const grouped = new Map();
@@ -879,7 +1038,7 @@
         }
         const g = grouped.get(sm.id);
         g.items.push(sm);
-        if (!sm.loc || sm.loc === '背包') g.bagCnt++; else g.stashCnt++;
+        if (!isStashLoc(sm.loc)) g.bagCnt++; else g.stashCnt++;
         g.maxUncap = Math.max(g.maxUncap, Number(sm.uncap || 0));
         g.maxLv = Math.max(g.maxLv, Number(sm.level || 0));
       }
@@ -888,7 +1047,13 @@
       else if (invSort === 'level') species.sort((a, b) => b.maxLv - a.maxLv || b.maxUncap - a.maxUncap);
       else species.sort((a, b) => b.items.length - a.items.length || b.maxUncap - a.maxUncap || b.maxLv - a.maxLv);
 
-      listHtml = species.length > 0
+      const srvNote = srv?.loading
+        ? `<div class="box accent-cyan" style="padding:5px 8px;font-size:10.5px;">正在向游戏查询官方召唤石系列筛选结果（含全部仓库）...</div>`
+        : srv?.offline
+          ? `<div class="box dashed-gold" style="padding:5px 8px;font-size:10px;color:var(--text-gold);">${esc(srv.reason)}</div>`
+          : (srv?.matchedIds ? `<div style="font-size:10px;color:#7af0b3;padding:0 2px 3px;">✓ 已按游戏官方召唤系列精准筛选</div>` : '');
+
+      listHtml = srvNote + (species.length > 0
         ? `<div style="font-size:10px;color:var(--text-muted);padding:2px 2px 4px;">共 ${species.length} 种 / ${rows.length} 个 · <strong>点击任意一种召唤石查看 0★~5★ 突破数量明细</strong></div>` +
           species.slice(0, 100).map(g => {
             const icon = gbfCdnIcon('summon', g.id);
@@ -897,7 +1062,7 @@
               <div class="inv-row is-clickable" data-species-kind="summon" data-species-id="${esc(g.id)}" title="点击查看该召唤石的各突破等级（0★~5★）与位置明细">
                 <img class="inv-thumb-wide" src="${icon}" onerror="this.src='${assetUrl('assets/icon-48.png')}'" alt="" />
                 <div style="flex:1;min-width:0;">
-                  <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${dynamicHoverSpan({ kind: '召唤石', id: g.id, name: g.zhName, sub: `共 ${g.items.length} 个 · ${locText} · 最高 ${g.maxUncap}★ Lv${g.maxLv}`, desc: g.origName !== g.zhName ? g.origName : `召唤ID: ${g.id}`, icon })}</div>
+                  <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${dynamicHoverSpan({ kind: '召唤石', id: g.id, name: g.zhName, sub: `共 ${g.items.length} 个 · ${locText} · 最高 ${g.maxUncap}★ Lv${g.maxLv}`, desc: g.origName && g.origName !== g.zhName ? g.origName : `召唤ID: ${g.id}`, icon })}</div>
                   <div style="font-size:10px;color:var(--text-muted);">${locText} ｜ 最高 ${g.maxUncap}★ Lv${g.maxLv}</div>
                 </div>
                 <div style="display:flex;align-items:center;gap:4px;">
@@ -908,8 +1073,8 @@
             `;
           }).join('')
         : `<div class="box dashed-gold" style="text-align:center;font-size:11px;">
-             当前筛选条件下无匹配召唤石（可切换「全」属性/星级或点上方一键读取）。
-           </div>`;
+             当前筛选条件下无匹配召唤石（点「筛选」重置条件，或点上方 <strong>[⚡ 一键读取]</strong>）。
+           </div>`);
     } else if (invSubTab === 'materials') {
       let rows = Object.values(inv.materials || {});
       if (q) rows = rows.filter(r => `${r.name} ${r.id}`.toLowerCase().includes(q));
@@ -1101,20 +1266,25 @@
       }).join('') || `<div class="box" style="color:var(--text-muted);text-align:center;">未找到 ${MIN_FRESH_YEAR}-${CUR_YEAR} 匹配配队，换个 Boss 关键词试试（如：火M3 / 天元 / 六龙 / 极巴）</div>`);
     }
 
-    const bagW = Object.values(inv.weapons || {}).filter(w => !w.loc || w.loc === '背包').length;
+    const bagW = Object.values(inv.weapons || {}).filter(w => !isStashLoc(w.loc)).length;
     const stashW = weapCnt - bagW;
-    const bagS = Object.values(inv.summons || {}).filter(sm => !sm.loc || sm.loc === '背包').length;
+    const bagS = Object.values(inv.summons || {}).filter(sm => !isStashLoc(sm.loc)).length;
     const stashS = summCnt - bagS;
+    const smMeta = inv.stashMeta || { weapon: {}, summon: {} };
+    const wStashInfo = smMeta.weapon?.count ? `(${smMeta.weapon.count}仓)` : '';
+    const sStashInfo = smMeta.summon?.count ? `(${smMeta.summon.count}仓)` : '';
     const sp = state.syncProgress || { running: false, step: '', pct: 0 };
+    const curKind = subTabToKind(invSubTab);
+    const activeIgfCnt = curKind ? countActiveIgf(curKind) : 0;
 
     return `
       <div class="box accent-gold" style="padding:8px 10px;">
         <div style="font-size:11px;">
-          角色 <strong>${charCnt}</strong> ｜ 武器 <strong>${bagW}</strong>包+<strong>${stashW}</strong>仓 ｜ 召唤 <strong>${bagS}</strong>包+<strong>${stashS}</strong>仓 ｜ 素材 <strong>${matCnt}</strong>
+          角色 <strong>${charCnt}</strong> ｜ 武器 <strong>${bagW}</strong>包+<strong>${stashW}</strong>仓${wStashInfo} ｜ 召唤 <strong>${bagS}</strong>包+<strong>${stashS}</strong>仓${sStashInfo} ｜ 素材 <strong>${matCnt}</strong>
         </div>
         <div style="display:flex;gap:5px;margin-top:6px;">
           <button id="runFullSyncBtn" class="btn btn-sm btn-gold" style="flex:1;" ${sp.running ? 'disabled' : ''}>
-            ${sp.running ? `自动读取中 ${sp.pct}%...` : '⚡ 一键读取：背包 + 仓库(1-6) + FFJ/JGJ/黑钢'}
+            ${sp.running ? `自动读取中 ${sp.pct}%...` : '⚡ 一键读取：全背包 + 全部1~12动态仓库 + 全素材'}
           </button>
         </div>
         <div style="display:flex;gap:5px;margin-top:5px;">
@@ -1133,58 +1303,39 @@
         <button class="seg-btn ${invSubTab === 'teams' ? 'active' : ''}" data-inv-tab="teams">副本配队</button>
       </div>
 
-      <div style="display:flex;gap:6px;">
-        <input id="invSearchInput" class="search-input" type="text" value="${esc(invQuery)}" placeholder="${invSubTab === 'teams' ? '搜 Boss / 配队 / 角色（如：天元、火M3、极巴）...' : '搜中文/日文/英文名、背包/仓库或 ID...'}" />
-        ${invSubTab === 'chars' ? `<button id="invOwnedFilterBtn" class="btn btn-sm ${invOnlyOwned ? 'btn-gold' : ''}" style="white-space:nowrap;">${invOnlyOwned ? '仅已持有✓' : '全部角色'}</button>` : ''}
-        ${(invSubTab === 'weapons' || invSubTab === 'summons') ? `
-          <div class="seg-group" style="white-space:nowrap;">
-            <button class="seg-btn ${invLocFilter === 'all' ? 'active' : ''}" data-inv-loc="all">全</button>
-            <button class="seg-btn ${invLocFilter === 'bag' ? 'active' : ''}" data-inv-loc="bag">背包</button>
-            <button class="seg-btn ${invLocFilter === 'stash' ? 'active' : ''}" data-inv-loc="stash">仓库</button>
-          </div>
-        ` : ''}
+      <div style="display:flex;gap:5px;align-items:center;">
+        <input id="invSearchInput" class="search-input" type="text" value="${esc(invQuery)}" placeholder="${invSubTab === 'teams' ? '搜 Boss / 配队 / 角色（如：天元、火M3、极巴）...' : '搜中文/日文/英文名、仓名或 ID...'}" />
+        ${curKind ? `<button id="openIgfBtn" class="btn btn-sm ${activeIgfCnt > 0 ? 'btn-gold' : ''}" style="white-space:nowrap;">⚙ 筛选${activeIgfCnt > 0 ? `(${activeIgfCnt})` : '▾'}</button>` : ''}
+        ${curKind && activeIgfCnt > 0 ? `<button id="quickResetIgfBtn" class="btn btn-sm" title="一键清空当前筛选">✕</button>` : ''}
       </div>
 
-      ${invSubTab !== 'materials' ? `
-      <div class="el-chip-row" style="margin-top:0;">
-        ${[['all', '全属'], ['fire', '火'], ['water', '水'], ['earth', '土'], ['wind', '风'], ['light', '光'], ['dark', '暗']].map(([k, l]) =>
-          `<button class="el-chip ${invElement === k ? 'selected' : ''}" data-inv-el="${k}" style="padding:2px 7px;">${l}</button>`
-        ).join('')}
-      </div>` : ''}
-
-      ${(invSubTab === 'chars' || invSubTab === 'weapons' || invSubTab === 'summons') ? `
+      ${curKind ? `
         <div class="filter-bar">
-          <div class="seg-group">
-            ${[['all', '全稀'], ['4', 'SSR'], ['3', 'SR'], ...(invSubTab === 'chars' ? [['2', 'R']] : [])].map(([k, l]) =>
-              `<button class="seg-btn ${invRarity === k ? 'active' : ''}" data-inv-rar="${k}" style="padding:2px 6px;">${l}</button>`
-            ).join('')}
-          </div>
-          <div class="seg-group">
-            ${(invSubTab === 'chars'
-              ? [['all', '全突'], ['unmax', '未满级'], ['5plus', '5★+'], ['4', '4★'], ['low', '0~3★']]
-              : [['all', '全突'], ['5plus', '5★+'], ['4', '4★'], ['3', '3★'], ['low', '0~2★']]
-            ).map(([k, l]) =>
-              `<button class="seg-btn ${invUncap === k ? 'active' : ''}" data-inv-uncap="${k}" style="padding:2px 5px;">${l}</button>`
-            ).join('')}
-          </div>
+          ${invSubTab === 'chars'
+            ? `<button id="invOwnedFilterBtn" class="btn btn-sm ${invOnlyOwned ? 'btn-gold' : ''}" style="white-space:nowrap;">${invOnlyOwned ? '仅已持有✓' : '全部角色'}</button>`
+            : `<div class="seg-group" style="white-space:nowrap;">
+                 <button class="seg-btn ${invLocFilter === 'all' ? 'active' : ''}" data-inv-loc="all">全</button>
+                 <button class="seg-btn ${invLocFilter === 'bag' ? 'active' : ''}" data-inv-loc="bag">背包</button>
+                 <button class="seg-btn ${invLocFilter === 'stash' ? 'active' : ''}" data-inv-loc="stash">仓库</button>
+               </div>`
+          }
           <div class="seg-group">
             ${(invSubTab === 'chars'
               ? [['default', '评分'], ['level', '等级'], ['uncap', '星级']]
               : [['default', '数量'], ['uncap', '星级'], ['level', '等级']]
             ).map(([k, l]) =>
-              `<button class="seg-btn ${invSort === k ? 'active' : ''}" data-inv-sort="${k}" style="padding:2px 5px;">${l}↓</button>`
+              `<button class="seg-btn ${invSort === k ? 'active' : ''}" data-inv-sort="${k}" style="padding:2px 6px;">${l}↓</button>`
             ).join('')}
           </div>
         </div>
       ` : ''}
 
-      ${invSubTab === 'weapons' ? `
-        <div class="el-chip-row" style="margin-top:0;gap:4px;">
-          ${(CAT.weaponKinds || []).map(wk =>
-            `<button class="el-chip ${invWeaponKind === wk.id ? 'selected' : ''}" data-inv-wkind="${wk.id}" style="padding:1px 6px;font-size:10px;">${wk.label}</button>`
-          ).join('')}
-        </div>
-      ` : ''}
+      ${invSubTab === 'teams' ? `
+      <div class="el-chip-row" style="margin-top:0;">
+        ${[['all', '全属'], ['fire', '火'], ['water', '水'], ['earth', '土'], ['wind', '风'], ['light', '光'], ['dark', '暗']].map(([k, l]) =>
+          `<button class="el-chip ${invElement === k ? 'selected' : ''}" data-inv-el="${k}" style="padding:2px 7px;">${l}</button>`
+        ).join('')}
+      </div>` : ''}
 
       <div class="inv-grid">${listHtml}</div>
     `;
@@ -1584,6 +1735,119 @@
     `);
   }
 
+  // ── 1:1 复刻游戏内完整多页签多选筛选抽屉（严格对照 12 张截图 + 官方 DATA_ID 协议）──
+  function openInGameFilterDrawer(kind) {
+    const cfg = CAT.inGameFilters || {};
+    const f = igfState[kind];
+    if (!f) return;
+    if (kind !== 'npc' && igfDrawerTab === 'other') igfDrawerTab = 'basic';
+
+    const titleMap = { npc: '角色筛选（游戏内同款）', weapon: '武器筛选（游戏内同款）', summon: '召唤石筛选（游戏内同款）' };
+    const liveSeries = state.inventory?.liveSeriesCatalog?.[kind];
+    const seriesList = (Array.isArray(liveSeries) && liveSeries.length > 0)
+      ? liveSeries
+      : (cfg.fallbackSeries?.[kind] || []);
+    const isLiveSeries = Array.isArray(liveSeries) && liveSeries.length > 0;
+
+    const topTabsHtml = kind === 'npc'
+      ? `<div class="igf-tabs">
+           <button class="seg-btn ${igfDrawerTab === 'basic' ? 'active' : ''}" data-igf-tab="basic">基本设定</button>
+           <button class="seg-btn ${igfDrawerTab === 'series' ? 'active' : ''}" data-igf-tab="series">系列${f.series.size ? `(${f.series.size})` : ''}</button>
+           <button class="seg-btn ${igfDrawerTab === 'other' ? 'active' : ''}" data-igf-tab="other">其他${(f.styles.size + f.races.size + f.genders.size) ? `(${f.styles.size + f.races.size + f.genders.size})` : ''}</button>
+         </div>`
+      : `<div class="igf-tabs cols-2">
+           <button class="seg-btn ${igfDrawerTab === 'basic' ? 'active' : ''}" data-igf-tab="basic">基本设定</button>
+           <button class="seg-btn ${igfDrawerTab === 'series' ? 'active' : ''}" data-igf-tab="series">系列${f.series.size ? `(${f.series.size})` : ''}</button>
+         </div>`;
+
+    let bodySection = '';
+    if (igfDrawerTab === 'basic') {
+      const rarList = cfg.rarities?.[kind] || [];
+      const rarHtml = `
+        <div class="igf-sec-title">稀有度（可多选）</div>
+        <div class="igf-grid cols-${rarList.length}">
+          ${rarList.map(r => `<button class="igf-opt ${f.rarities.has(r.val) ? 'active' : ''}" data-igf-toggle="rarities" data-igf-val="${r.val}">${esc(r.label)}</button>`).join('')}
+        </div>
+      `;
+      const elHtml = `
+        <div class="igf-sec-title">属性（可多选）</div>
+        <div class="igf-grid cols-6">
+          ${(cfg.elements || []).map(e => `<button class="igf-opt ${f.elements.has(e.key) ? 'active' : ''}" style="border-bottom:2px solid ${e.color};" data-igf-toggle="elements" data-igf-val="${e.key}">${esc(e.label)}</button>`).join('')}
+        </div>
+      `;
+      let wkHtml = '';
+      if (kind === 'npc') {
+        wkHtml = `
+          <div class="igf-sec-title">得意武器（对接官方 DATA_ID=29）</div>
+          <div class="igf-grid cols-5">
+            ${(CAT.weaponKinds || []).filter(w => w.id > 0).map(w => `<button class="igf-opt ${f.specialties.has(w.id - 1) ? 'active' : ''}" data-igf-toggle="specialties" data-igf-val="${w.id - 1}">${esc(w.label)}</button>`).join('')}
+          </div>
+        `;
+      } else if (kind === 'weapon') {
+        wkHtml = `
+          <div class="igf-sec-title">武器的种类（10 种 · 可多选）</div>
+          <div class="igf-grid cols-5">
+            ${(CAT.weaponKinds || []).filter(w => w.id > 0).map(w => `<button class="igf-opt ${f.weaponKinds.has(w.id) ? 'active' : ''}" data-igf-toggle="weaponKinds" data-igf-val="${w.id}">${esc(w.label)}</button>`).join('')}
+          </div>
+        `;
+      }
+      const uncapOpts = kind === 'npc'
+        ? [['all', '不限'], ['unmax', '仅未满级'], ['5plus', '5★+'], ['4', '4★'], ['low', '0~3★']]
+        : [['all', '不限'], ['5plus', '5★+'], ['4', '4★'], ['3', '3★'], ['low', '0~2★']];
+      const uncapHtml = `
+        <div class="igf-sec-title">突破 / 练度</div>
+        <div class="igf-grid cols-5">
+          ${uncapOpts.map(([k, l]) => `<button class="igf-opt ${f.uncap === k ? 'active' : ''}" data-igf-uncap="${k}">${l}</button>`).join('')}
+        </div>
+      `;
+      bodySection = rarHtml + elHtml + wkHtml + uncapHtml;
+    } else if (igfDrawerTab === 'series') {
+      const catTabs = kind === 'weapon'
+        ? `<div class="igf-tabs" style="margin-bottom:6px;">
+             <button class="seg-btn ${igfWeaponCat === 1 ? 'active' : ''}" data-igf-wcat="1">分类1</button>
+             <button class="seg-btn ${igfWeaponCat === 2 ? 'active' : ''}" data-igf-wcat="2">分类2</button>
+             <button class="seg-btn ${igfWeaponCat === 3 ? 'active' : ''}" data-igf-wcat="3">分类3</button>
+           </div>`
+        : '';
+      const filteredSeries = kind === 'weapon' && seriesList.some(x => x.cat > 0)
+        ? seriesList.filter(x => x.cat === igfWeaponCat)
+        : seriesList;
+      bodySection = `
+        ${catTabs}
+        <div style="font-size:10px;color:${isLiveSeries ? '#7af0b3' : 'var(--text-muted)'};margin-bottom:5px;">
+          ${isLiveSeries ? `✓ 已同步游戏官方真实系列表（共 ${seriesList.length} 项）` : `内置标准系列目录（共 ${seriesList.length} 项 · 同步一次后自动对齐游戏最新官方编号）`}
+        </div>
+        <div class="igf-grid">
+          ${filteredSeries.map(s => `<button class="igf-opt ${f.series.has(s.id) ? 'active' : ''}" data-igf-toggle="series" data-igf-val="${s.id}">${esc(s.label)}</button>`).join('')}
+        </div>
+      `;
+    } else if (igfDrawerTab === 'other' && kind === 'npc') {
+      bodySection = `
+        <div class="igf-sec-title">类型（DATA_ID=7 · 可多选）</div>
+        <div class="igf-grid cols-5">
+          ${(cfg.battleStyles || []).map(x => `<button class="igf-opt ${f.styles.has(x.idx) ? 'active' : ''}" data-igf-toggle="styles" data-igf-val="${x.idx}">${esc(x.label)}</button>`).join('')}
+        </div>
+        <div class="igf-sec-title">种族（DATA_ID=64 · 可多选）</div>
+        <div class="igf-grid cols-5">
+          ${(cfg.races || []).map(x => `<button class="igf-opt ${f.races.has(x.idx) ? 'active' : ''}" data-igf-toggle="races" data-igf-val="${x.idx}">${esc(x.label)}</button>`).join('')}
+        </div>
+        <div class="igf-sec-title">性别（DATA_ID=18 · 可多选）</div>
+        <div class="igf-grid cols-3">
+          ${(cfg.genders || []).map(x => `<button class="igf-opt ${f.genders.has(x.idx) ? 'active' : ''}" data-igf-toggle="genders" data-igf-val="${x.idx}">${esc(x.label)}</button>`).join('')}
+        </div>
+      `;
+    }
+
+    openDrawer(titleMap[kind] || '筛选', `
+      ${topTabsHtml}
+      <div style="max-height:460px;overflow-y:auto;padding-right:2px;">${bodySection}</div>
+      <div class="igf-footer">
+        <button id="igfResetBtn" class="igf-reset-btn" data-igf-kind="${kind}">✕ 全部重置</button>
+        <button id="igfApplyBtn" class="igf-apply-btn" data-igf-kind="${kind}">选择完成（已选 ${countActiveIgf(kind)} 项）</button>
+      </div>
+    `);
+  }
+
   function openDrawer(title, bodyHtml) {
     $('#drawerTitle').textContent = title;
     $('#drawerBody').innerHTML = bodyHtml;
@@ -1668,8 +1932,87 @@
     }
 
     root.querySelectorAll('[data-inv-loc]').forEach(btn => {
-      btn.addEventListener('click', () => { invLocFilter = btn.dataset.invLoc; render(); });
+      btn.addEventListener('click', () => {
+        invLocFilter = btn.dataset.invLoc;
+        const k = subTabToKind(invSubTab);
+        if (k && hasServerOnlyIgf(k)) applyServerFilterIfNeeded(k);
+        else render();
+      });
     });
+
+    const openIgfBtn = root.querySelector('#openIgfBtn');
+    if (openIgfBtn) {
+      openIgfBtn.addEventListener('click', () => {
+        const k = subTabToKind(invSubTab);
+        if (k) openInGameFilterDrawer(k);
+      });
+    }
+    const quickResetIgfBtn = root.querySelector('#quickResetIgfBtn');
+    if (quickResetIgfBtn) {
+      quickResetIgfBtn.addEventListener('click', () => {
+        const k = subTabToKind(invSubTab);
+        if (k) {
+          igfState[k] = makeEmptyIgf();
+          igfServerResult[k] = null;
+          invElement = 'all';
+          invRarity = 'all';
+          invWeaponKind = 0;
+          invUncap = 'all';
+          render();
+        }
+      });
+    }
+    root.querySelectorAll('[data-igf-tab]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        igfDrawerTab = btn.dataset.igfTab;
+        const k = subTabToKind(invSubTab) || 'npc';
+        openInGameFilterDrawer(k);
+      });
+    });
+    root.querySelectorAll('[data-igf-wcat]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        igfWeaponCat = Number(btn.dataset.igfWcat || 1);
+        openInGameFilterDrawer('weapon');
+      });
+    });
+    root.querySelectorAll('[data-igf-toggle]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const k = subTabToKind(invSubTab) || 'npc';
+        const field = btn.dataset.igfToggle;
+        const rawVal = btn.dataset.igfVal;
+        const val = field === 'elements' ? rawVal : Number(rawVal);
+        const set = igfState[k]?.[field];
+        if (set) {
+          if (set.has(val)) set.delete(val); else set.add(val);
+        }
+        openInGameFilterDrawer(k);
+      });
+    });
+    root.querySelectorAll('[data-igf-uncap]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const k = subTabToKind(invSubTab) || 'npc';
+        if (igfState[k]) igfState[k].uncap = btn.dataset.igfUncap;
+        openInGameFilterDrawer(k);
+      });
+    });
+    const igfResetBtn = root.querySelector('#igfResetBtn');
+    if (igfResetBtn) {
+      igfResetBtn.addEventListener('click', () => {
+        const k = igfResetBtn.dataset.igfKind || subTabToKind(invSubTab) || 'npc';
+        igfState[k] = makeEmptyIgf();
+        igfServerResult[k] = null;
+        openInGameFilterDrawer(k);
+      });
+    }
+    const igfApplyBtn = root.querySelector('#igfApplyBtn');
+    if (igfApplyBtn) {
+      igfApplyBtn.addEventListener('click', () => {
+        const k = igfApplyBtn.dataset.igfKind || subTabToKind(invSubTab) || 'npc';
+        closeDrawer();
+        if (hasServerOnlyIgf(k)) applyServerFilterIfNeeded(k);
+        else { igfServerResult[k] = null; render(); }
+      });
+    }
 
     root.querySelectorAll('[data-toggle-task]').forEach(el => {
       el.addEventListener('click', async () => {

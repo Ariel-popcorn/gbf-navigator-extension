@@ -91,6 +91,11 @@ const DEFAULT_LIVE_STATE = {
     summons: {},
     materials: {},
     expeditionParty: [],
+    stashMeta: {
+      weapon: { count: 0, expected: 0, list: [] },
+      summon: { count: 0, expected: 0, list: [] }
+    },
+    liveSeriesCatalog: { npc: [], weapon: [], summon: [] },
     lastCharSyncAt: null,
     lastWeaponSyncAt: null,
     lastSummonSyncAt: null,
@@ -127,12 +132,23 @@ function classifyZhEvent(title) {
   if (/古战场|古戦場|团战/i.test(title)) return '古战场';
   if (/四象/i.test(title)) return '四象降临';
   if (/公会战|勇武|公会/i.test(title)) return '公会战';
-  if (/复刻|復刻/i.test(title)) return '复刻活动';
+  if (/复刻|復刻|供奉大祭|年年岁岁/i.test(title)) return '复刻活动';
   if (/击灭|撃滅|讨灭|討滅/i.test(title)) return '刷取活动';
   if (/转世|沙盒|外传|外伝/i.test(title)) return '转世沙盒';
   if (/任务|训练|特别训练|天空/i.test(title)) return '任务活动';
   if (/减半|半额|转盘|庆典|周年|免费|登录|迎新|年末|新年/i.test(title)) return '减半庆典';
   return '剧情活动';
+}
+
+function normalizeEventRoute(route) {
+  const r = String(route || '').replace(/^#\/?/, '').replace(/\/+$/, '');
+  if (!r) return '';
+  // 将 event/godslayer/title、event/godslayer/top 等子页归并为主路由，彻底消灭重复项！
+  const mEv = r.match(/^(event\/[^/]+)/i);
+  if (mEv) return mEv[1].toLowerCase();
+  const mSky = r.match(/^(skyscope_campaign\/[^/]+)/i);
+  if (mSky) return mSky[1].toLowerCase();
+  return r.toLowerCase();
 }
 
 function parseBjtTime(str, isEnd) {
@@ -149,7 +165,7 @@ function fmtBjt(ms) {
 }
 
 function cleanWikiVal(v) {
-  return String(v || '').replace(/<!--[\s\S]*?-->/g, '').replace(/\[\[(?:[^|\]]+\|)?([^\]]+)\]\]/g, '$1').replace(/<[^>]+>/g, '').trim();
+  return String(v || '').replace(/<!--[\s\S]*?-->/g, '').replace(/\[\[(?:[^|\]]+\|)?([^\]]+)\]\]/g, '$1').replace(/'''+/g, '').replace(/''/g, '').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
 }
 
 function parseHuijiActivityTemplates(wikitext) {
@@ -199,21 +215,35 @@ function sanitizeWikiEvents(list) {
     if (!ev.endMs || ev.endMs < now) return false;
     if (ev.startMs && ev.startMs > now) return false;
     return true;
-  }).sort((a, b) => a.endMs - b.endMs).slice(0, 8);
+  }).map(ev => ({
+    ...ev,
+    name: cleanWikiVal(ev.name),
+    comment: cleanWikiVal(ev.comment) === cleanWikiVal(ev.name) ? '' : cleanWikiVal(ev.comment),
+    kind: classifyZhEvent(`${ev.name} ${ev.comment || ''}`)
+  })).sort((a, b) => a.endMs - b.endMs).slice(0, 8);
 }
 
 function sanitizeLiveEvents(list) {
   const now = Date.now();
-  const seenName = new Set();
-  return (Array.isArray(list) ? list : []).filter(ev => {
-    if (!ev || !ev.name) return false;
-    if (/^(?:gacha\/|campaign\/prebuiltset|shop\/|present|news\/)/i.test(ev.route || '')) return false;
-    if (ev.endMs && ev.endMs < now) return false;
-    const k = `${ev.kind}_${ev.route || ev.name}`;
-    if (seenName.has(k)) return false;
-    seenName.add(k);
-    return true;
-  }).slice(0, 6);
+  const byNorm = new Map();
+  for (const ev of (Array.isArray(list) ? list : [])) {
+    if (!ev || !ev.name) continue;
+    const normRoute = normalizeEventRoute(ev.route);
+    if (/^(?:gacha\/|campaign\/prebuiltset|shop\/|present|news\/)/i.test(normRoute)) continue;
+    if (ev.endMs && ev.endMs < now) continue;
+    const key = normRoute || `${ev.kind}_${ev.name}`;
+    const prev = byNorm.get(key);
+    if (!prev || (!prev.endMs && ev.endMs)) {
+      byNorm.set(key, {
+        ...prev,
+        ...ev,
+        route: normRoute || ev.route,
+        startMs: ev.startMs || prev?.startMs || 0,
+        endMs: ev.endMs || prev?.endMs || 0
+      });
+    }
+  }
+  return Array.from(byNorm.values()).slice(0, 6);
 }
 
 // 单一数据源派生：仅由 inventory.materials 计算 rareStock（空库保持 null 显示 "--"，绝不伪造 0）
@@ -307,7 +337,16 @@ function migrateAndSanitizeState(rawSettings, rawState, now = new Date()) {
     chars: { ...(state.inventory?.chars || {}) },
     weapons: { ...(state.inventory?.weapons || {}) },
     summons: { ...(state.inventory?.summons || {}) },
-    materials: { ...(state.inventory?.materials || {}) }
+    materials: { ...(state.inventory?.materials || {}) },
+    stashMeta: {
+      weapon: { count: 0, expected: 0, list: [], ...(state.inventory?.stashMeta?.weapon || {}) },
+      summon: { count: 0, expected: 0, list: [], ...(state.inventory?.stashMeta?.summon || {}) }
+    },
+    liveSeriesCatalog: {
+      npc: Array.isArray(state.inventory?.liveSeriesCatalog?.npc) ? state.inventory.liveSeriesCatalog.npc : [],
+      weapon: Array.isArray(state.inventory?.liveSeriesCatalog?.weapon) ? state.inventory.liveSeriesCatalog.weapon : [],
+      summon: Array.isArray(state.inventory?.liveSeriesCatalog?.summon) ? state.inventory.liveSeriesCatalog.summon : []
+    }
   };
 
   state.gachaLive = {
@@ -534,10 +573,13 @@ function applyPassiveObserve(s, p) {
       const mCnt = Object.keys(s.inventory.materials || {}).length;
       const note = p.syncProgress.missingNote ? `（${p.syncProgress.missingNote}）` : '';
       s.inventory.lastFullAutoSyncAt = Date.now();
+      const ss = p.syncProgress.stashSummary;
+      const wStashTag = ss && ss.weaponStashes > 0 ? `(${ss.weaponStashes}仓)` : '';
+      const sStashTag = ss && ss.summonStashes > 0 ? `(${ss.summonStashes}仓)` : '';
       s.syncProgress = {
         running: false,
         pct: 100,
-        step: `✓ 实时库已同步：角色 ${cCnt}｜武器 ${bagW}包+${stashW}仓｜召唤 ${bagS}包+${stashS}仓｜素材 ${mCnt}${note}`
+        step: `✓ 实时库已同步：角色 ${cCnt}｜武器 ${bagW}包+${stashW}仓${wStashTag}｜召唤 ${bagS}包+${stashS}仓${sStashTag}｜素材 ${mCnt}${note}`
       };
     } else {
       s.syncProgress = p.syncProgress;
@@ -578,11 +620,81 @@ function applyPassiveObserve(s, p) {
       upItems: Array.isArray(p.gachaLive.upItems) ? p.gachaLive.upItems : (s.gachaLive?.upItems || [])
     };
   }
+  if (p.liveSeriesCatalog) {
+    const prev = s.inventory.liveSeriesCatalog || { npc: [], weapon: [], summon: [] };
+    s.inventory.liveSeriesCatalog = {
+      npc: p.liveSeriesCatalog.npc?.length ? p.liveSeriesCatalog.npc : prev.npc,
+      weapon: p.liveSeriesCatalog.weapon?.length ? p.liveSeriesCatalog.weapon : prev.weapon,
+      summon: p.liveSeriesCatalog.summon?.length ? p.liveSeriesCatalog.summon : prev.summon
+    };
+  }
+  if (p.replaceSnapshot && Array.isArray(p.replaceSnapshot.items)) {
+    const { kind, scope, items, stashMeta } = p.replaceSnapshot;
+    s.hasLiveGameData = true;
+    const isBagLoc = (loc) => !loc || loc === '背包';
+    if (kind === 'npc') {
+      const prevChars = s.inventory.chars || {};
+      const nextChars = {};
+      // 保留手动标记的角色，替换所有实盘角色快照（彻底清理幽灵记录）
+      for (const [cid, rec] of Object.entries(prevChars)) {
+        if (rec?.manual) nextChars[cid] = rec;
+      }
+      for (const c of items) {
+        const prev = prevChars[c.id] || {};
+        const prevGoodName = prev.name && prev.name !== c.id ? prev.name : '';
+        nextChars[c.id] = {
+          ...prev,
+          ...c,
+          name: c.name || prevGoodName || '',
+          el: c.el || prev.el || '',
+          userNpcId: c.userNpcId || prev.userNpcId || '',
+          live: true,
+          manual: false
+        };
+      }
+      s.inventory.chars = nextChars;
+      s.inventory.lastCharSyncAt = Date.now();
+    } else if (kind === 'weapon' || kind === 'summon') {
+      const mapKey = kind === 'weapon' ? 'weapons' : 'summons';
+      const prevMap = s.inventory[mapKey] || {};
+      const nextMap = {};
+      // 仅保留另一区域（如更新 bag 时保留 stash，更新 stash 时保留 bag），当前区域以全量快照替换彻底清幽灵项！
+      for (const [uid, rec] of Object.entries(prevMap)) {
+        if (!rec || !rec.uid) continue; // 同步清除旧 v1.5 遗留的无 uid 幽灵键
+        const inBag = isBagLoc(rec.loc);
+        if ((scope === 'bag' && !inBag) || (scope === 'stash' && inBag)) {
+          nextMap[uid] = rec;
+        }
+      }
+      for (const it of items) {
+        const key = it.uid || `${it.id}_${it.loc || '背包'}`;
+        const prev = prevMap[key] || {};
+        const prevGoodName = prev.name && prev.name !== it.id ? prev.name : '';
+        nextMap[key] = {
+          ...prev,
+          ...it,
+          uid: key,
+          name: it.name || prevGoodName || '',
+          el: it.el || prev.el || '',
+          ...(kind === 'weapon' ? { kind: it.kind || prev.kind || 0 } : {}),
+          live: true
+        };
+      }
+      s.inventory[mapKey] = nextMap;
+      if (stashMeta && scope === 'stash') {
+        s.inventory.stashMeta = s.inventory.stashMeta || { weapon: { count: 0, expected: 0, list: [] }, summon: { count: 0, expected: 0, list: [] } };
+        s.inventory.stashMeta[kind] = stashMeta;
+      }
+      if (kind === 'weapon') s.inventory.lastWeaponSyncAt = Date.now();
+      else s.inventory.lastSummonSyncAt = Date.now();
+    }
+  }
   if (Array.isArray(p.capturedChars) && p.capturedChars.length > 0) {
     s.hasLiveGameData = true;
     for (const c of p.capturedChars) {
       const prev = s.inventory.chars[c.id] || {};
-      s.inventory.chars[c.id] = { ...prev, ...c, userNpcId: c.userNpcId || prev.userNpcId || '', live: true };
+      const prevGoodName = prev.name && prev.name !== c.id ? prev.name : '';
+      s.inventory.chars[c.id] = { ...prev, ...c, name: c.name || prevGoodName || '', el: c.el || prev.el || '', userNpcId: c.userNpcId || prev.userNpcId || '', live: true };
     }
     s.inventory.lastCharSyncAt = Date.now();
   }
@@ -595,7 +707,8 @@ function applyPassiveObserve(s, p) {
     for (const w of p.capturedWeapons) {
       const key = w.uid || `${w.id}_${w.loc || '背包'}`;
       const prev = s.inventory.weapons[key] || {};
-      s.inventory.weapons[key] = { ...prev, ...w, kind: w.kind || prev.kind || 0, live: true };
+      const prevGoodName = prev.name && prev.name !== w.id ? prev.name : '';
+      s.inventory.weapons[key] = { ...prev, ...w, uid: key, name: w.name || prevGoodName || '', el: w.el || prev.el || '', kind: w.kind || prev.kind || 0, live: true };
     }
     s.inventory.lastWeaponSyncAt = Date.now();
   }
@@ -604,7 +717,8 @@ function applyPassiveObserve(s, p) {
     for (const sm of p.capturedSummons) {
       const key = sm.uid || `${sm.id}_${sm.loc || '背包'}`;
       const prev = s.inventory.summons[key] || {};
-      s.inventory.summons[key] = { ...prev, ...sm, live: true };
+      const prevGoodName = prev.name && prev.name !== sm.id ? prev.name : '';
+      s.inventory.summons[key] = { ...prev, ...sm, uid: key, name: sm.name || prevGoodName || '', el: sm.el || prev.el || '', live: true };
     }
     s.inventory.lastSummonSyncAt = Date.now();
   }
@@ -618,6 +732,8 @@ function applyPassiveObserve(s, p) {
   }
   return s;
 }
+
+const pendingLiveFilterReqs = new Map();
 
 if (typeof chrome !== 'undefined' && chrome.action) {
   chrome.action.onClicked.addListener(() => { togglePanel(); });
@@ -694,9 +810,13 @@ if (typeof chrome !== 'undefined' && chrome.action) {
         return;
       }
       if (msg.type === 'SAVE_WIKI_EVENTS') {
+        const clean = sanitizeWikiEvents(msg.events);
         const state = await updateLiveState(s => {
-          s.wikiEvents = sanitizeWikiEvents(msg.events);
-          s.wikiEventsMeta = { syncedAt: msg.syncedAt || '', source: msg.source || '灰机中文 Wiki', autoError: '' };
+          // 严禁空数组覆盖已保存的有效活动！
+          if (clean.length > 0) {
+            s.wikiEvents = clean;
+            s.wikiEventsMeta = { syncedAt: msg.syncedAt || '', source: msg.source || '灰机中文 Wiki', autoError: '' };
+          }
           return s;
         });
         sendResponse({ ok: true, state });
@@ -789,6 +909,34 @@ if (typeof chrome !== 'undefined' && chrome.action) {
         } catch (e) {
           sendResponse({ ok: false, status: 0, error: String(e?.message || e) });
         }
+        return;
+      }
+      if (msg.type === 'RUN_LIVE_FILTER') {
+        const req = msg.req || {};
+        const reqId = req.reqId || `flt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        const count = await broadcastToGameTabs({ type: 'RUN_LIVE_FILTER', req: { ...req, reqId } });
+        if (count === 0) {
+          sendResponse({ ok: false, offline: true, reason: '未检测到打开的 GBF 游戏标签页' });
+          return;
+        }
+        const timer = setTimeout(() => {
+          const cb = pendingLiveFilterReqs.get(reqId);
+          if (cb) {
+            pendingLiveFilterReqs.delete(reqId);
+            cb({ ok: false, timeout: true, reason: '筛选查询超时，请确认游戏已登录' });
+          }
+        }, 18000);
+        pendingLiveFilterReqs.set(reqId, (res) => { clearTimeout(timer); sendResponse(res); });
+        return;
+      }
+      if (msg.type === 'LIVE_FILTER_RESULT') {
+        const r = msg.result || {};
+        const cb = pendingLiveFilterReqs.get(r.reqId);
+        if (cb) {
+          pendingLiveFilterReqs.delete(r.reqId);
+          cb(r);
+        }
+        sendResponse({ ok: true });
         return;
       }
       if (msg.type === 'PASSIVE_OBSERVE') {

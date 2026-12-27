@@ -17,16 +17,82 @@ window.GBF_NAV_CATALOG = {
   weaponKinds: [
     { id: 0, label: '全种' },
     { id: 1, label: '剑' },
-    { id: 2, label: '短' },
+    { id: 2, label: '短剑' },
     { id: 3, label: '枪' },
     { id: 4, label: '斧' },
     { id: 5, label: '杖' },
     { id: 6, label: '铳' },
-    { id: 7, label: '拳' },
+    { id: 7, label: '格斗' },
     { id: 8, label: '弓' },
-    { id: 9, label: '琴' },
+    { id: 9, label: '乐器' },
     { id: 10, label: '刀' }
   ],
+
+  // 1:1 对齐游戏内 12 张筛选截图的官方多维筛选定义（与 Cygames filter_config.typed.js DATA_ID 严格一致）
+  // 系列优先读取游戏动态抓取的 liveSeriesCatalog（100% 官方真实 series_id），下方作为离线/兜底标准目录
+  inGameFilters: {
+    elements: [
+      { idx: 0, key: 'fire', label: '火', color: '#E65252' },
+      { idx: 1, key: 'water', label: '水', color: '#3B9EFA' },
+      { idx: 2, key: 'earth', label: '土', color: '#D49A3A' },
+      { idx: 3, key: 'wind', label: '风', color: '#38C780' },
+      { idx: 4, key: 'light', label: '光', color: '#E8C95A' },
+      { idx: 5, key: 'dark', label: '暗', color: '#9E6BEB' }
+    ],
+    rarities: {
+      npc: [{ idx: 1, val: 2, label: 'R' }, { idx: 2, val: 3, label: 'SR' }, { idx: 3, val: 4, label: 'SSR' }],
+      weapon: [{ idx: 0, val: 1, label: 'N' }, { idx: 1, val: 2, label: 'R' }, { idx: 2, val: 3, label: 'SR' }, { idx: 3, val: 4, label: 'SSR' }],
+      summon: [{ idx: 0, val: 1, label: 'N' }, { idx: 1, val: 2, label: 'R' }, { idx: 2, val: 3, label: 'SR' }, { idx: 3, val: 4, label: 'SSR' }]
+    },
+    battleStyles: [
+      { idx: 0, label: '平衡' }, { idx: 1, label: '攻击' }, { idx: 2, label: '防御' }, { idx: 3, label: '恢复' }, { idx: 4, label: '特殊' }
+    ],
+    races: [
+      { idx: 0, label: '人族' }, { idx: 1, label: '艾鲁恩' }, { idx: 2, label: '多拉夫' }, { idx: 3, label: '哈文' }, { idx: 4, label: '星晶兽' },
+      { idx: 5, label: '泽诺伊德' }, { idx: 6, label: '雷夫里斯' }, { idx: 7, label: '格拉克尔' }, { idx: 8, label: '沃尔维尔' }, { idx: 9, label: '其他' }
+    ],
+    genders: [
+      { idx: 0, label: '男' }, { idx: 1, label: '女' }, { idx: 2, label: '不详' }
+    ],
+    fallbackSeries: {
+      npc: [
+        { id: 1, label: '泳装' }, { id: 10, label: '浴衣' }, { id: 2, label: '情人节' }, { id: 3, label: '万圣节' },
+        { id: 4, label: '圣诞节' }, { id: 14, label: '礼服(ドレスアップ)' }, { id: 5, label: '十二神将' }, { id: 15, label: '十三仏' },
+        { id: 6, label: '六限(LM)' }, { id: 13, label: '异版' }, { id: 7, label: '联动' }, { id: 8, label: '十天众' },
+        { id: 9, label: '十贤者' }, { id: 12, label: '四圣' }
+      ],
+      weapon: [
+        // 分类 1（19 项）
+        { id: 1, cat: 1, label: '天司武' }, { id: 2, cat: 1, label: '六限武器' }, { id: 3, cat: 1, label: '终末神器(法武)' },
+        { id: 40, cat: 1, label: '破坏之标' }, { id: 4, cat: 1, label: '单人六龙武器' }, { id: 39, cat: 1, label: '单人六龙·起源' },
+        { id: 5, cat: 1, label: '新世界基石' }, { id: 6, cat: 1, label: '星幽武' }, { id: 7, cat: 1, label: 'U武' },
+        { id: 8, cat: 1, label: '巴武' }, { id: 9, cat: 1, label: '岛主系列' }, { id: 10, cat: 1, label: '2.0武器' },
+        { id: 41, cat: 1, label: 'M3(マグナ・リバース)' }, { id: 42, cat: 1, label: '禁祸武器' }, { id: 11, cat: 1, label: '玛丽斯系列' },
+        { id: 12, cat: 1, label: '危恐系列' }, { id: 13, cat: 1, label: '九柱神' }, { id: 14, cat: 1, label: '多人六龙武器' },
+        { id: 34, cat: 1, label: 'Revans武器' },
+        // 分类 2（19 项）
+        { id: 15, cat: 2, label: '天星器' }, { id: 38, cat: 2, label: '极星器' }, { id: 16, cat: 2, label: '六道武器' },
+        { id: 35, cat: 2, label: '六道神器' }, { id: 17, cat: 2, label: '四象武器' }, { id: 18, cat: 2, label: '勇武武器' },
+        { id: 19, cat: 2, label: '石油武' }, { id: 36, cat: 2, label: '金月光辉(ルミナス)' }, { id: 20, cat: 2, label: '30金月武' },
+        { id: 21, cat: 2, label: '英雄武器' }, { id: 22, cat: 2, label: '萝赛塔武器' }, { id: 23, cat: 2, label: '大公武器' },
+        { id: 24, cat: 2, label: '虚空神器' }, { id: 25, cat: 2, label: '1.5老王武器' }, { id: 26, cat: 2, label: '1.5方阵武器' },
+        { id: 27, cat: 2, label: '大马武器' }, { id: 28, cat: 2, label: '星士系列(沙盒)' }, { id: 29, cat: 2, label: '转世武器' },
+        { id: 37, cat: 2, label: '世界系列' },
+        // 分类 3（7 项）
+        { id: 30, cat: 3, label: '强化素材' }, { id: 31, cat: 3, label: '复制品' }, { id: 32, cat: 3, label: '朽武' },
+        { id: 33, cat: 3, label: '依代' }, { id: 43, cat: 3, label: '十天光辉' }, { id: 44, cat: 3, label: '碧武' },
+        { id: 45, cat: 3, label: '联动' }
+      ],
+      summon: [
+        { id: 1, label: '路巴贝巴布' }, { id: 2, label: '属贵' }, { id: 3, label: '岛主系列' }, { id: 4, label: '老王' },
+        { id: 5, label: '假老王' }, { id: 20, label: '禁祸系列' }, { id: 6, label: '天司系列' }, { id: 7, label: '塔罗' },
+        { id: 8, label: '大马' }, { id: 9, label: '小马' }, { id: 10, label: '其他贵族' }, { id: 11, label: '强化素材' },
+        { id: 12, label: 'UMA系列' }, { id: 13, label: '六龙系列' }, { id: 14, label: 'ベルム系列' }, { id: 15, label: '刻印(クレスト)系列' },
+        { id: 16, label: 'ロブル系列' }, { id: 17, label: 'アキエス系列' }, { id: 18, label: '泳装' }, { id: 19, label: '浴衣' },
+        { id: 21, label: '圣诞节' }, { id: 22, label: '联动' }
+      ]
+    }
+  },
 
   // ── 1. 鼠标悬浮实图实体库（100% 外部权威出处，0 自引！）──
   entities: {

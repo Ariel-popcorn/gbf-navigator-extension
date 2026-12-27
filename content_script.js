@@ -52,6 +52,10 @@
       maybeTriggerAutoSyncOnLogin();
       return;
     }
+    if (p.liveFilterResult) {
+      chrome.runtime.sendMessage({ type: 'LIVE_FILTER_RESULT', result: p.liveFilterResult }).catch(() => {});
+      return;
+    }
     chrome.runtime.sendMessage({ type: 'PASSIVE_OBSERVE', payload: p }).catch(() => {});
   });
 
@@ -380,7 +384,10 @@
     const found = [];
     const seen = new Set();
     document.querySelectorAll('[data-href*="event/"], .btn-event-banner, .btn-mission-banner').forEach(el => {
-      const href = (el.getAttribute('data-href') || '').replace(/^#\/?/, '');
+      const rawHref = (el.getAttribute('data-href') || '').replace(/^#\/?/, '').replace(/\/+$/, '');
+      const mEv = rawHref.match(/^(event\/[^/]+)/i);
+      const mSky = rawHref.match(/^(skyscope_campaign\/[^/]+)/i);
+      const href = mEv ? mEv[1].toLowerCase() : (mSky ? mSky[1].toLowerCase() : rawHref);
       if (!href || seen.has(href) || /^(?:gacha\/|campaign\/prebuiltset|shop\/|present|news\/)/i.test(href)) return;
       seen.add(href);
       const img = el.querySelector('img');
@@ -432,6 +439,7 @@
       if (area !== 'local') return;
       if (changes.gbfNavState?.newValue) {
         liveState = changes.gbfNavState.newValue;
+        if (/^#\/?gacha\b/i.test(location.hash || '')) renderGachaContextPopup();
         if (/^#\/?expedition\/party\b/i.test(location.hash || '')) renderExpeditionOverlay();
       }
     });
@@ -449,6 +457,9 @@
       if (msg.type === 'FORCE_RESCAN') scheduleScan();
       if (msg.type === 'RUN_FULL_SYNC') {
         window.postMessage({ source: 'GBF_NAV_CMD', cmd: 'RUN_FULL_SYNC' }, '*');
+      }
+      if (msg.type === 'RUN_LIVE_FILTER') {
+        window.postMessage({ source: 'GBF_NAV_CMD', cmd: 'RUN_LIVE_FILTER', req: msg.req }, '*');
       }
     });
   }
