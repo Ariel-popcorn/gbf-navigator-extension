@@ -1,125 +1,477 @@
-/* GBF 领航员 · 硬朗方框 × Antigravity 比例主题系统 */
-/* 零圆润气泡 · 0px 直角硬框 · 角色/武器/Boss名采用 GBF 艺术字，正文采用 Antigravity 字体 */
+/* ==========================================================================
+   GBF 领航员 · v2.4.0 Liquid Glass × Linear 精工双主题样式系统
+   - 双主题锁定 8 色色盘（Dark 深空藏青 / Light 碧蓝冰青）
+   - 外画布菱格暗纹（卡片内部零暗纹）+ 单层 Liquid Glass + 4 角渐细回纹装饰
+   - 同心微圆角（外卡 8px / 内行 6px / 标签 4px）+ 8pt 网格节律
+   - 字体严格限定：艺术字仅用于顶部 GBF NAVIGATOR；Light 正文纯黑；米黄仅用于深蓝/钢蓝面；
+     缺口/警戒/进度条统一红；已完成统一淡青绿；所有等级/阶段统一花纹鎏金。
+   ========================================================================== */
 
-:root {
-  --bg-obsidian: #0e131d;
-  --bg-panel: #131c29;
-  --bg-chrome: #162336;
-  --bg-ribbon: #1a2b42;
-  --bg-subtle: #141c21;
-  --border-steel: #2b3d57;
-  --border-gold: #c8a252;
-  --border-gold-dim: rgba(200, 162, 82, 0.45);
-  --text-bright: #faf5f2;
-  --text-muted: #9eb0c4;
-  --text-gold: #e5c372;
-  --accent-red: #e65252;
-  --accent-cyan: #3b9efa;
-  --accent-green: #38c780;
-  --accent-purple: #9e6beb;
+:root,
+[data-theme="dark"] {
+  /* Dark 8-Color Palette: #04071A #1B2A49 #13315C #465881 #5B8BD9 #9DB4D8 #E8F1FF #F2E8CF */
+  --bg-canvas: #04071A;
+  --bg-surface: rgba(27, 42, 73, 0.78);
+  --bg-surface-solid: #1B2A49;
+  --bg-surface-elev: rgba(19, 49, 92, 0.86);
+  --bg-row: rgba(8, 15, 34, 0.56);
+  --bg-row-hover: rgba(19, 49, 92, 0.72);
+  --bg-chrome: rgba(19, 49, 92, 0.94);
+  --bg-dock: rgba(11, 20, 42, 0.82);
+  --bg-input: rgba(4, 7, 26, 0.78);
 
-  --art-font: 'Cinzel Decorative', 'ZCOOL XiaoWei', 'Noto Serif SC', 'Songti SC', serif;
-  --body-font: 'Google Sans Flex', 'Google Sans', 'AgSarasaUI', 'Sarasa UI SC', '更纱黑体 UI SC', 'Segoe UI', 'Microsoft YaHei UI', sans-serif;
+  --border-hair: rgba(70, 88, 129, 0.62);
+  --border-strong: rgba(91, 139, 217, 0.68);
+  --border-spec: rgba(232, 241, 255, 0.14);
+
+  /* Text on Dark Navy Surfaces (Cream-Beige Hierarchy) */
+  --text-primary: #F2E8CF;
+  --text-secondary: #D8CCB2;
+  --text-muted: #A89D87;
+  --text-on-chrome: #F2E8CF;
+  --text-on-chrome-muted: #C9BD9F;
+
+  /* Semantic Accents */
+  --accent-main: #5B8BD9;
+  --accent-soft: #9DB4D8;
+  --accent-ice: #E8F1FF;
+
+  /* Strict Semantic Colors */
+  --semantic-red: #F25555;
+  --semantic-red-bg: rgba(242, 85, 85, 0.16);
+  --semantic-red-border: rgba(242, 85, 85, 0.62);
+  --progress-bar-fill: linear-gradient(90deg, #C93838 0%, #E84F4F 65%, #FF7474 100%);
+  --progress-track: rgba(4, 7, 26, 0.76);
+
+  --semantic-done: #8CE5C4;
+  --semantic-done-bg: rgba(140, 229, 196, 0.14);
+  --semantic-done-border: rgba(140, 229, 196, 0.52);
+
+  /* Patterned Engraved Metallic Gold (Dark Canvas) */
+  --gold-text-bg:
+    repeating-linear-gradient(
+      135deg,
+      rgba(255, 255, 255, 0.28) 0px,
+      rgba(255, 255, 255, 0.28) 1px,
+      transparent 1px,
+      transparent 3.5px
+    ),
+    linear-gradient(
+      135deg,
+      #FFF6D6 0%,
+      #F5D47A 18%,
+      #C89B3C 36%,
+      #FBE8A6 52%,
+      #B58425 70%,
+      #F2CC6E 86%,
+      #FFF3C4 100%
+    );
+  --gold-shadow: 0 1px 2px rgba(4, 7, 26, 0.78);
+  --gold-border: rgba(242, 232, 207, 0.42);
+  --gold-pill-bg: rgba(27, 42, 73, 0.72);
+
+  /* Filigree corner SVG data-URI (Dark: #9DB4D8 subtle hairline) */
+  --filigree-tl: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 20 20' fill='none'%3E%3Cpath d='M1 19V5C1 2.79 2.79 1 5 1H19' stroke='%239DB4D8' stroke-opacity='0.48' stroke-width='1.1'/%3E%3Cpath d='M4 12V6C4 4.9 4.9 4 6 4H12' stroke='%235B8BD9' stroke-opacity='0.52' stroke-width='0.9'/%3E%3Ccircle cx='4' cy='4' r='1.1' fill='%23E8F1FF' fill-opacity='0.55'/%3E%3C/svg%3E");
+  --filigree-tr: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 20 20' fill='none'%3E%3Cpath d='M19 19V5C19 2.79 17.21 1 15 1H1' stroke='%239DB4D8' stroke-opacity='0.48' stroke-width='1.1'/%3E%3Cpath d='M16 12V6C16 4.9 15.1 4 14 4H8' stroke='%235B8BD9' stroke-opacity='0.52' stroke-width='0.9'/%3E%3Ccircle cx='16' cy='4' r='1.1' fill='%23E8F1FF' fill-opacity='0.55'/%3E%3C/svg%3E");
+  --filigree-bl: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 20 20' fill='none'%3E%3Cpath d='M1 1V15C1 17.21 2.79 19 5 19H19' stroke='%239DB4D8' stroke-opacity='0.42' stroke-width='1.1'/%3E%3Cpath d='M4 8V14C4 15.1 4.9 16 6 16H12' stroke='%235B8BD9' stroke-opacity='0.45' stroke-width='0.9'/%3E%3C/svg%3E");
+  --filigree-br: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 20 20' fill='none'%3E%3Cpath d='M19 1V15C19 17.21 17.21 19 15 19H1' stroke='%239DB4D8' stroke-opacity='0.42' stroke-width='1.1'/%3E%3Cpath d='M16 8V14C16 15.1 15.1 16 14 16H8' stroke='%235B8BD9' stroke-opacity='0.45' stroke-width='0.9'/%3E%3C/svg%3E");
+
+  --argyle-img: url('../assets/ui/argyle_dark.png');
+  --argyle-opacity: 0.34;
+  --glass-shadow: 0 8px 24px rgba(4, 7, 26, 0.54), inset 0 1px 0 var(--border-spec);
+  --drawer-backdrop: rgba(4, 7, 26, 0.94);
+
+  --art-font: 'Cinzel Decorative', Georgia, serif;
+  --body-font: 'Google Sans Flex', 'Google Sans', 'AgSarasaUI', 'Sarasa UI SC', 'Segoe UI', 'Microsoft YaHei UI', 'PingFang SC', sans-serif;
+  --ease-linear: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-* {
+[data-theme="light"] {
+  /* Light 8-Color Palette: #E0FFFF #AFEEEE #48D1CC #00CED1 #B0E0E6 #ADD8E6 #87CEEB #4682B4 */
+  --bg-canvas: #E0FFFF;
+  --bg-surface: rgba(224, 255, 255, 0.84);
+  --bg-surface-solid: #E0FFFF;
+  --bg-surface-elev: rgba(175, 238, 238, 0.82);
+  --bg-row: rgba(176, 224, 230, 0.48);
+  --bg-row-hover: rgba(135, 206, 235, 0.42);
+  --bg-chrome: #4682B4;
+  --bg-dock: rgba(173, 216, 230, 0.78);
+  --bg-input: rgba(224, 255, 255, 0.92);
+
+  --border-hair: rgba(70, 130, 180, 0.36);
+  --border-strong: rgba(70, 130, 180, 0.74);
+  --border-spec: rgba(255, 255, 255, 0.72);
+
+  /* Light Mode Text: Pure Black / Charcoal (Cream-Beige ONLY on #4682B4 Chrome/Primary Button) */
+  --text-primary: #111111;
+  --text-secondary: #262626;
+  --text-muted: #454545;
+  --text-on-chrome: #F5EAD4;
+  --text-on-chrome-muted: #E3D6BC;
+
+  /* Semantic Accents */
+  --accent-main: #4682B4;
+  --accent-soft: #00CED1;
+  --accent-ice: #48D1CC;
+
+  /* Strict Semantic Colors */
+  --semantic-red: #C62828;
+  --semantic-red-bg: rgba(198, 40, 40, 0.12);
+  --semantic-red-border: rgba(198, 40, 40, 0.54);
+  --progress-bar-fill: linear-gradient(90deg, #A91E1E 0%, #C62828 65%, #E04848 100%);
+  --progress-track: rgba(70, 130, 180, 0.22);
+
+  --semantic-done: #2A8F7D;
+  --semantic-done-bg: rgba(72, 209, 204, 0.24);
+  --semantic-done-border: rgba(42, 143, 125, 0.54);
+
+  /* Patterned Engraved Metallic Gold (Light Canvas — Rich Burnished Gold for High Contrast) */
+  --gold-text-bg:
+    repeating-linear-gradient(
+      135deg,
+      rgba(255, 245, 204, 0.34) 0px,
+      rgba(255, 245, 204, 0.34) 1px,
+      transparent 1px,
+      transparent 3.5px
+    ),
+    linear-gradient(
+      135deg,
+      #5E3C06 0%,
+      #9E6B10 20%,
+      #C9921E 40%,
+      #784F09 56%,
+      #BA8518 76%,
+      #573705 100%
+    );
+  --gold-shadow: 0 1px 0 rgba(224, 255, 255, 0.72);
+  --gold-border: rgba(158, 107, 16, 0.52);
+  --gold-pill-bg: rgba(175, 238, 238, 0.62);
+
+  /* Filigree corner SVG data-URI (Light: #4682B4 crisp hairline) */
+  --filigree-tl: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 20 20' fill='none'%3E%3Cpath d='M1 19V5C1 2.79 2.79 1 5 1H19' stroke='%234682B4' stroke-opacity='0.46' stroke-width='1.1'/%3E%3Cpath d='M4 12V6C4 4.9 4.9 4 6 4H12' stroke='%2300CED1' stroke-opacity='0.52' stroke-width='0.9'/%3E%3Ccircle cx='4' cy='4' r='1.1' fill='%234682B4' fill-opacity='0.58'/%3E%3C/svg%3E");
+  --filigree-tr: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 20 20' fill='none'%3E%3Cpath d='M19 19V5C19 2.79 17.21 1 15 1H1' stroke='%234682B4' stroke-opacity='0.46' stroke-width='1.1'/%3E%3Cpath d='M16 12V6C16 4.9 15.1 4 14 4H8' stroke='%2300CED1' stroke-opacity='0.52' stroke-width='0.9'/%3E%3Ccircle cx='16' cy='4' r='1.1' fill='%234682B4' fill-opacity='0.58'/%3E%3C/svg%3E");
+  --filigree-bl: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 20 20' fill='none'%3E%3Cpath d='M1 1V15C1 17.21 2.79 19 5 19H19' stroke='%234682B4' stroke-opacity='0.40' stroke-width='1.1'/%3E%3Cpath d='M4 8V14C4 15.1 4.9 16 6 16H12' stroke='%2300CED1' stroke-opacity='0.44' stroke-width='0.9'/%3E%3C/svg%3E");
+  --filigree-br: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 20 20' fill='none'%3E%3Cpath d='M19 1V15C19 17.21 17.21 19 15 19H1' stroke='%234682B4' stroke-opacity='0.40' stroke-width='1.1'/%3E%3Cpath d='M16 8V14C16 15.1 15.1 16 14 16H8' stroke='%2300CED1' stroke-opacity='0.44' stroke-width='0.9'/%3E%3C/svg%3E");
+
+  --argyle-img: url('../assets/ui/argyle_light.png');
+  --argyle-opacity: 0.42;
+  --glass-shadow: 0 6px 18px rgba(70, 130, 180, 0.16), inset 0 1px 0 var(--border-spec);
+  --drawer-backdrop: rgba(224, 255, 255, 0.96);
+}
+
+/* ==========================================================================
+   Base Reset & Outer-Canvas Argyle (Strictly Outside Cards)
+   ========================================================================== */
+*, *::before, *::after {
   box-sizing: border-box;
-  border-radius: 0 !important;
 }
 
 html, body {
   margin: 0;
   padding: 0;
-  background: var(--bg-obsidian);
-  color: var(--text-bright);
+  min-height: 100vh;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
   font-family: var(--body-font);
   font-size: 12px;
-  line-height: 1.48;
+  line-height: 1.45;
   -webkit-font-smoothing: antialiased;
   user-select: none;
+  overflow-x: hidden;
+}
+
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  background-image: var(--argyle-img);
+  background-repeat: repeat;
+  background-size: 64px 64px;
+  opacity: var(--argyle-opacity);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.full-shell, .mini-shell {
+  position: relative;
+  z-index: 1;
 }
 
 a {
-  color: var(--text-gold);
+  color: var(--accent-main);
   text-decoration: none;
+  transition: opacity 150ms var(--ease-linear);
 }
-a:hover {
-  text-decoration: underline;
-  color: #ffe299;
+[data-theme="dark"] a { color: var(--accent-soft); }
+a:hover { text-decoration: underline; }
+
+.tabular, .kpi-num, .rare-val, .gbf-lv-gold, .rank-pill, .stage-badge-gold, .ev-remain-pill, .mat-gap {
+  font-variant-numeric: tabular-nums;
 }
 
-/* GBF 幻想艺术字（仅用于 Boss / 武器 / 角色名 / 品牌与重要标题） */
+/* ==========================================================================
+   Typography Rules: Art Font ONLY on GBF NAVIGATOR, Engraved Gold for Levels
+   ========================================================================== */
+.brand-title-art {
+  font-family: var(--art-font);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--text-on-chrome);
+  text-shadow: 0 1px 2px rgba(4, 7, 26, 0.45);
+  white-space: nowrap;
+}
+
+/* Legacy class retained for semantic bold headings — strictly sans-serif now! */
 .gbf-art {
-  font-family: var(--art-font);
-  letter-spacing: 0.03em;
-  color: #fff6e0;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+  font-family: var(--body-font);
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: var(--text-primary);
 }
 
-/* 可悬浮实图预览的实体名称 */
 .entity-ref {
-  font-family: var(--art-font);
-  color: #ffe7b0;
-  border-bottom: 1px dashed rgba(200, 162, 82, 0.55);
+  font-family: var(--body-font);
+  font-weight: 600;
+  color: var(--text-primary);
+  border-bottom: 1px dashed var(--border-strong);
   cursor: help;
-  transition: color 0.12s ease, border-color 0.12s ease;
+  transition: color 140ms var(--ease-linear), border-color 140ms var(--ease-linear);
 }
 .entity-ref:hover {
-  color: #ffffff;
-  border-bottom-color: var(--border-gold);
-  background: rgba(200, 162, 82, 0.12);
+  color: var(--accent-main);
+  border-bottom-color: var(--accent-main);
 }
 
-/* 顶部金属状态栏 */
+/* Patterned Engraved Metallic Gold — Strictly Restricted to Rank > 200, Lv150+ Chars, Lv150+ Weapons, Lv > 200 Summons */
+.gbf-lv-gold {
+  display: inline-block;
+  font-family: var(--body-font);
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  background-image: var(--gold-text-bg);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(var(--gold-shadow));
+}
+
+.gbf-lv-plain {
+  display: inline-block;
+  font-family: var(--body-font);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+
+.stage-badge-text {
+  display: inline-block;
+  font-family: var(--body-font);
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+
+.rank-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid rgba(242, 232, 207, 0.38);
+  background: rgba(4, 7, 26, 0.32);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+.rank-pill-text {
+  color: var(--text-on-chrome);
+}
+.rank-pill-text.is-gold {
+  background-image:
+    repeating-linear-gradient(
+      135deg,
+      rgba(255, 255, 255, 0.28) 0px,
+      rgba(255, 255, 255, 0.28) 1px,
+      transparent 1px,
+      transparent 3.5px
+    ),
+    linear-gradient(135deg, #FFF6D6 0%, #F5D47A 22%, #D4A43C 45%, #FCE8A6 68%, #C4922A 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.stage-pill-box {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 4px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-row);
+  font-size: 11px;
+  line-height: 1.2;
+}
+
+.text-shortage { color: var(--semantic-red) !important; font-weight: 700; }
+.text-done { color: var(--semantic-done) !important; font-weight: 600; }
+.text-muted { color: var(--text-muted); }
+
+/* ==========================================================================
+   Official Cygames Evolution Star Sprites (assets/ui/evolution_star.png 44x834)
+   ========================================================================== */
+.gbf-star-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  vertical-align: middle;
+  line-height: 1;
+}
+.gbf-star {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  background-image: url('../assets/ui/evolution_star.png');
+  background-repeat: no-repeat;
+  background-size: 22px 417px;
+  flex-shrink: 0;
+  image-rendering: -webkit-optimize-contrast;
+}
+.gbf-star.s-on      { background-position: 0 -342px; }
+.gbf-star.s-off     { background-position: 0 -381px; }
+.gbf-star.s-ult-on  { background-position: 0 -394px; }
+.gbf-star.s-ult-off { background-position: 0 -368px; }
+.gbf-star.s-archaic { background-position: 0 -355px; }
+.gbf-star.s-p1      { background-position: 0 -163px; }
+.gbf-star.s-p2      { background-position: 0 -189px; }
+.gbf-star.s-p3      { background-position: 0 -176px; }
+.gbf-star.s-p4      { background-position: 0 -202px; }
+.gbf-star.s-p5      { background-position: 0 -215px; }
+
+.gbf-star-row.size-md .gbf-star {
+  transform: scale(1.2);
+  margin: 0 1px;
+}
+
+/* ==========================================================================
+   Top Chrome Header & 4-Tab Liquid Glass Dock
+   ========================================================================== */
 .top-chrome {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 9px 12px;
-  background: linear-gradient(180deg, #1b2c44 0%, #121d2e 100%);
-  border-bottom: 1px solid var(--border-gold);
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--bg-chrome);
+  border-bottom: 1px solid var(--border-strong);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
 }
-.brand-title {
-  font-family: var(--art-font);
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--text-gold);
-  letter-spacing: 0.06em;
+.brand-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
 }
 .chrome-right {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: 11px;
+  gap: 6px;
+  flex-shrink: 0;
 }
 .pending-pill {
-  padding: 2px 7px;
-  background: rgba(230, 82, 82, 0.2);
-  border: 1px solid var(--accent-red);
-  color: #ff9c9c;
+  padding: 3px 8px;
+  border-radius: 4px;
+  background: rgba(198, 40, 40, 0.88);
+  border: 1px solid rgba(255, 168, 168, 0.55);
+  color: #FFF5F5;
+  font-family: var(--body-font);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 150ms var(--ease-linear), transform 120ms var(--ease-linear);
+}
+.pending-pill:hover { background: #D93636; }
+.pending-pill:active { transform: translateY(0.5px); }
+.pending-pill.all-clear {
+  background: rgba(42, 143, 125, 0.88);
+  border-color: rgba(140, 229, 196, 0.65);
+  color: #F2FFF9;
+}
+
+.chrome-btn {
+  padding: 3px 8px;
+  border-radius: 4px;
+  border: 1px solid rgba(242, 232, 207, 0.34);
+  background: rgba(4, 7, 26, 0.24);
+  color: var(--text-on-chrome);
   font-family: var(--body-font);
   font-size: 11px;
   font-weight: 600;
   cursor: pointer;
+  transition: background 150ms var(--ease-linear), border-color 150ms var(--ease-linear);
 }
-.pending-pill:hover { background: rgba(230, 82, 82, 0.35); color: #ffffff; }
-.pending-pill.all-clear {
-  background: rgba(56, 199, 128, 0.16);
-  border-color: var(--accent-green);
-  color: #82f0b4;
+.chrome-btn:hover {
+  background: rgba(4, 7, 26, 0.42);
+  border-color: rgba(242, 232, 207, 0.62);
 }
 
-/* 2 行超紧凑迷你窗模式 */
+/* 4-Tab Liquid Glass Dock */
+.top-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  padding: 6px 8px;
+  background: var(--bg-dock);
+  backdrop-filter: blur(16px) saturate(135%);
+  -webkit-backdrop-filter: blur(16px) saturate(135%);
+  border-bottom: 1px solid var(--border-hair);
+}
+.tab-btn {
+  position: relative;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--body-font);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 6px 4px;
+  cursor: pointer;
+  transition: background 150ms var(--ease-linear), color 150ms var(--ease-linear), border-color 150ms var(--ease-linear);
+  white-space: nowrap;
+}
+.tab-btn:hover {
+  background: var(--bg-row-hover);
+  color: var(--text-primary);
+}
+.tab-btn.active {
+  background: var(--bg-surface-elev);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+  font-weight: 700;
+  box-shadow: inset 0 1px 0 var(--border-spec);
+}
+[data-theme="dark"] .tab-btn.active { color: #F2E8CF; }
+.tab-btn:focus-visible, .btn:focus-visible, .chrome-btn:focus-visible, .pending-pill:focus-visible {
+  outline: 2px solid var(--accent-main);
+  outline-offset: 1px;
+}
+
+/* ==========================================================================
+   2-Line Ultra-Compact Mini Window
+   ========================================================================== */
 body.is-mini { overflow: hidden; height: 100vh; }
 body.is-mini .full-shell { display: none !important; }
 .mini-shell {
   display: none;
   padding: 8px 10px;
-  background: linear-gradient(180deg, #162336 0%, #0e131d 100%);
-  border: 1px solid var(--border-gold);
+  background: var(--bg-chrome);
+  border: 1px solid var(--border-strong);
   height: 100vh;
   width: 100vw;
   overflow: hidden;
+  color: var(--text-on-chrome);
 }
 body.is-mini .mini-shell {
   display: flex;
@@ -140,35 +492,526 @@ body.is-mini .mini-shell {
   align-items: center;
   justify-content: space-between;
   padding: 4px 8px;
-  background: rgba(14, 19, 29, 0.85);
-  border-left: 2px solid var(--border-gold);
+  border-radius: 6px;
+  background: rgba(4, 7, 26, 0.36);
+  border-left: 2px solid var(--accent-soft);
+  color: var(--text-on-chrome);
   font-size: 11.5px;
   line-height: 1.25;
   cursor: pointer;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  transition: background 140ms var(--ease-linear);
 }
-.mini-line:hover { background: rgba(26, 43, 66, 0.92); }
-.mini-line.raid-line { border-left-color: var(--accent-red); }
+.mini-line:hover { background: rgba(4, 7, 26, 0.56); }
+.mini-line.raid-line { border-left-color: #F25555; }
 
-/* 稀有材料网格（FFJ / JGJ / 黑钢 / 玉髓 / 青纸 / 沙漏 / 金月 / 黑钢碎） */
+/* ==========================================================================
+   Main Scroll Body & Liquid Glass Cards (8pt Grid + 4-Corner Filigree)
+   ========================================================================== */
+.panel-body {
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: calc(100vh - 82px);
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+.panel-body::-webkit-scrollbar { width: 5px; }
+.panel-body::-webkit-scrollbar-track { background: transparent; }
+.panel-body::-webkit-scrollbar-thumb {
+  background: var(--border-hair);
+  border-radius: 4px;
+}
+
+/* Section Divider (Clean Linear Header — No Emoji, No Gradient Ribbon) */
+.ribbon {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 2px 2px;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  border-bottom: 1px solid var(--border-hair);
+}
+.ribbon-right {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+/* Primary Liquid Glass Card with Tapered 4-Corner Filigree */
+.box {
+  position: relative;
+  background-color: var(--bg-surface);
+  background-image: var(--filigree-tl), var(--filigree-tr), var(--filigree-bl), var(--filigree-br);
+  background-position: top 2px left 2px, top 2px right 2px, bottom 2px left 2px, bottom 2px right 2px;
+  background-size: 20px 20px;
+  background-repeat: no-repeat;
+  backdrop-filter: blur(16px) saturate(135%);
+  -webkit-backdrop-filter: blur(16px) saturate(135%);
+  border: 1px solid var(--border-hair);
+  border-radius: 8px;
+  padding: 10px 12px;
+  box-shadow: var(--glass-shadow);
+  min-width: 0;
+}
+.box.accent-gold { border-color: var(--border-strong); }
+.box.accent-red { border-color: var(--semantic-red-border); }
+.box.accent-cyan { border-color: var(--border-strong); }
+.box.accent-green { border-color: var(--semantic-done-border); }
+.box.accent-purple { border-color: var(--border-strong); }
+.box.dashed-gold {
+  border: 1px dashed var(--border-strong);
+  background-image: none;
+}
+.box.warn-red {
+  background-color: var(--semantic-red-bg);
+  background-image: none;
+  border: 1px solid var(--semantic-red-border);
+}
+
+/* Collapsible Card Header */
+.card-toggle-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  padding: 2px 0;
+}
+.card-toggle-head:hover .card-toggle-title { color: var(--accent-main); }
+.card-toggle-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-primary);
+  transition: color 140ms var(--ease-linear);
+}
+.card-toggle-state {
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border-hair);
+  background: var(--bg-row);
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* ==========================================================================
+   Account Stage Hero Card (v2.4 Core Diagnosis Card)
+   ========================================================================== */
+.stage-hero {
+  position: relative;
+  background-color: var(--bg-surface-elev);
+  background-image: var(--filigree-tl), var(--filigree-tr), var(--filigree-bl), var(--filigree-br);
+  background-position: top 2px left 2px, top 2px right 2px, bottom 2px left 2px, bottom 2px right 2px;
+  background-size: 20px 20px;
+  background-repeat: no-repeat;
+  backdrop-filter: blur(16px) saturate(135%);
+  -webkit-backdrop-filter: blur(16px) saturate(135%);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  padding: 10px 12px;
+  box-shadow: var(--glass-shadow);
+}
+.stage-hero-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.stage-select {
+  padding: 3px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border-hair);
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font-family: var(--body-font);
+  font-size: 10.5px;
+  font-weight: 600;
+  outline: none;
+  cursor: pointer;
+}
+.stage-select:focus { border-color: var(--accent-main); }
+.stage-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.stage-el-strip {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 4px;
+  margin-top: 8px;
+}
+.stage-el-chip {
+  padding: 4px 2px;
+  border-radius: 4px;
+  background: var(--bg-row);
+  border: 1px solid var(--border-hair);
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 140ms var(--ease-linear), background 140ms var(--ease-linear);
+}
+.stage-el-chip:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-row-hover);
+}
+.stage-el-name {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  line-height: 1.2;
+}
+.stage-el-lv {
+  font-size: 10.5px;
+  line-height: 1.2;
+  margin-top: 1px;
+}
+
+/* ==========================================================================
+   KPI Strip & Unified Red Progress Bar
+   ========================================================================== */
+.kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  background: var(--bg-surface);
+  backdrop-filter: blur(16px) saturate(135%);
+  -webkit-backdrop-filter: blur(16px) saturate(135%);
+  border: 1px solid var(--border-hair);
+  border-radius: 8px;
+  box-shadow: var(--glass-shadow);
+  overflow: hidden;
+}
+.kpi-cell {
+  padding: 8px 4px;
+  text-align: center;
+  border-right: 1px solid var(--border-hair);
+}
+.kpi-cell:last-child { border-right: none; }
+.kpi-num { font-size: 13.5px; font-weight: 700; color: var(--text-primary); }
+.kpi-num.warn { color: var(--semantic-red); }
+.kpi-num.ok { color: var(--semantic-done); }
+.kpi-lbl { font-size: 10px; color: var(--text-muted); margin-top: 2px; }
+
+/* Unified Red Progress Bar */
+.vbar {
+  width: 100%;
+  height: 5px;
+  background: var(--progress-track);
+  border: 1px solid var(--border-hair);
+  border-radius: 4px;
+  margin-top: 6px;
+  overflow: hidden;
+}
+.vbar-fill {
+  height: 100%;
+  border-radius: 3px;
+  background: var(--progress-bar-fill);
+  transition: width 240ms var(--ease-linear);
+}
+
+/* ==========================================================================
+   Buttons & Segmented Controls (Concentric 4px / 6px Micro-Radii)
+   ========================================================================== */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border-radius: 4px;
+  font-family: var(--body-font);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid var(--border-hair);
+  background: var(--bg-row);
+  color: var(--text-primary);
+  transition: background 140ms var(--ease-linear), border-color 140ms var(--ease-linear), transform 100ms var(--ease-linear);
+  white-space: nowrap;
+}
+.btn:hover {
+  background: var(--bg-row-hover);
+  border-color: var(--border-strong);
+}
+.btn:active { transform: translateY(0.5px); }
+.btn:disabled { opacity: 0.55; cursor: not-allowed; }
+
+.btn-gold,
+.btn-sync-primary {
+  background: var(--bg-chrome);
+  border: 1px solid var(--border-strong);
+  color: var(--text-on-chrome);
+}
+.btn-gold:hover,
+.btn-sync-primary:hover {
+  filter: brightness(1.08);
+  border-color: var(--accent-soft);
+}
+.btn-sm { padding: 3px 7px; font-size: 10.5px; }
+.btn-block { width: 100%; }
+
+.seg-group {
+  display: inline-flex;
+  border-radius: 6px;
+  border: 1px solid var(--border-hair);
+  background: var(--bg-row);
+  padding: 2px;
+  gap: 2px;
+}
+.seg-group.full-width {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  width: 100%;
+}
+.seg-btn {
+  padding: 4px 8px;
+  border-radius: 4px;
+  font-family: var(--body-font);
+  font-size: 10.5px;
+  font-weight: 600;
+  background: transparent;
+  color: var(--text-muted);
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: background 140ms var(--ease-linear), color 140ms var(--ease-linear);
+  white-space: nowrap;
+}
+.seg-btn:hover { color: var(--text-primary); }
+.seg-btn.active {
+  background: var(--bg-chrome);
+  color: var(--text-on-chrome);
+  border-color: var(--border-strong);
+}
+
+/* ==========================================================================
+   Task Rows, Event Pills, Rare Stock Grid
+   ========================================================================== */
+.task-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  margin-bottom: 4px;
+  border-radius: 6px;
+  background: var(--bg-row);
+  border: 1px solid var(--border-hair);
+  transition: background 140ms var(--ease-linear), border-color 140ms var(--ease-linear);
+}
+.task-row:last-child { margin-bottom: 0; }
+.task-row:hover { border-color: var(--border-strong); }
+.task-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  min-width: 0;
+  flex: 1;
+}
+.task-check {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  border: 1.5px solid var(--border-strong);
+  background: var(--bg-input);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: background 140ms var(--ease-linear), border-color 140ms var(--ease-linear);
+}
+.task-row.done .task-check {
+  background: var(--semantic-done);
+  border-color: var(--semantic-done);
+}
+.task-row.done .task-check::after {
+  content: '';
+  width: 7px;
+  height: 4px;
+  border-left: 1.8px solid #04071A;
+  border-bottom: 1.8px solid #04071A;
+  transform: rotate(-45deg) translateY(-0.5px);
+}
+.task-text {
+  color: var(--text-primary);
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.task-row.done .task-text {
+  color: var(--semantic-done);
+  text-decoration: line-through;
+  opacity: 0.85;
+}
+.task-reward {
+  color: var(--text-muted);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.ev-remain-pill {
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface-elev);
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+.ev-remain-pill.urgent {
+  border-color: var(--semantic-red-border);
+  background: var(--semantic-red-bg);
+  color: var(--semantic-red);
+}
+.fresh-badge {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  border: 1px solid var(--semantic-done-border);
+  color: var(--semantic-done);
+  background: var(--semantic-done-bg);
+}
+.stale-badge {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  border: 1px solid var(--semantic-red-border);
+  color: var(--semantic-red);
+  background: var(--semantic-red-bg);
+}
+
 .rare-grid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  gap: 5px;
+  gap: 6px;
 }
 .rare-cell {
-  background: #0d1522;
-  border: 1px solid var(--border-steel);
-  border-top: 2px solid var(--border-gold-dim);
-  padding: 5px 4px;
+  background: var(--bg-row);
+  border: 1px solid var(--border-hair);
+  border-radius: 6px;
+  padding: 6px 4px;
   text-align: center;
 }
-.rare-val { font-size: 13px; font-weight: 700; color: var(--text-gold); }
-.rare-lbl { font-size: 9.5px; color: var(--text-muted); margin-top: 1px; }
+.rare-val { font-size: 13px; font-weight: 800; color: var(--text-primary); }
+.rare-val.is-short { color: var(--semantic-red); }
+.rare-val.is-ok { color: var(--semantic-done); }
+.rare-lbl { font-size: 10px; color: var(--text-muted); margin-top: 2px; }
 
-/* 图文配队卡（完全参照攻略站格式：等高主角立绘+技能 + 等高角色卡 + 主手&3×3武器盘 + 主/好/副召唤盘） */
+/* ==========================================================================
+   Six Elements Grid & Element Filter Chips
+   ========================================================================== */
+.el-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+.el-tile {
+  background: var(--bg-row);
+  border: 1px solid var(--border-hair);
+  border-radius: 6px;
+  padding: 8px 10px;
+  cursor: pointer;
+  transition: border-color 140ms var(--ease-linear), background 140ms var(--ease-linear);
+}
+.el-tile:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-row-hover);
+}
+.el-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+.el-sub {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  margin-top: 4px;
+}
+
+.el-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.el-chip {
+  padding: 4px 8px;
+  border-radius: 4px;
+  border: 1px solid var(--border-hair);
+  background: var(--bg-row);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 140ms var(--ease-linear), border-color 140ms var(--ease-linear);
+}
+.el-chip:hover { border-color: var(--border-strong); }
+.el-chip.selected {
+  border-color: var(--border-strong);
+  background: var(--bg-chrome);
+  color: var(--text-on-chrome);
+}
+
+/* ==========================================================================
+   Material Gap Rows (Long-Press Farm Guidance)
+   ========================================================================== */
+.mat-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  margin-bottom: 4px;
+  border-radius: 6px;
+  background: var(--bg-row);
+  border: 1px solid var(--border-hair);
+  cursor: pointer;
+  overflow: hidden;
+  transition: background 140ms var(--ease-linear), border-color 140ms var(--ease-linear);
+}
+.mat-row:last-child { margin-bottom: 0; }
+.mat-row:hover {
+  background: var(--bg-row-hover);
+  border-color: var(--border-strong);
+}
+.mat-hold-fill {
+  position: absolute;
+  left: 0; top: 0; bottom: 0;
+  width: 0%;
+  background: rgba(91, 139, 217, 0.24);
+  pointer-events: none;
+  transition: width 0s linear;
+}
+.mat-row.holding .mat-hold-fill {
+  width: 100%;
+  transition: width 0.5s linear;
+}
+.mat-gap { font-weight: 700; color: var(--semantic-red); font-size: 11px; white-space: nowrap; }
+.mat-gap.ok { color: var(--semantic-done); }
+
+/* ==========================================================================
+   Party / Weapon Grid / Summon Grid Preview Cards
+   ========================================================================== */
 .party-strip {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
@@ -180,132 +1023,96 @@ body.is-mini .mini-shell {
   position: relative;
   display: flex;
   flex-direction: column;
-  background: #0c121c;
-  border: 1px solid var(--border-gold);
+  background: var(--bg-row);
+  border: 1px solid var(--border-hair);
+  border-radius: 6px;
   padding: 2px;
   text-align: center;
   min-width: 0;
+  overflow: hidden;
 }
-.unit-card.is-hero {
-  border-color: #e5c372;
-  background: #141e2e;
-}
-.unit-card.is-core {
-  border-color: #d94343;
-  box-shadow: inset 0 0 0 1px rgba(217, 67, 67, 0.35);
-}
-.unit-card.is-owned {
-  background: #102019;
-}
+.unit-card.is-hero { border-color: var(--border-strong); }
+.unit-card.is-core { border-color: var(--semantic-red-border); }
+.unit-card.is-owned { border-color: var(--semantic-done-border); }
 .unit-card.is-empty {
   border-style: dashed;
-  border-color: rgba(43, 61, 87, 0.7);
-  background: rgba(10, 15, 24, 0.5);
   justify-content: center;
   align-items: center;
-  min-height: 68px;
+  min-height: 66px;
   color: var(--text-muted);
   font-size: 9px;
 }
 .unit-card img {
   width: 100%;
-  height: 50px;
+  height: 48px;
+  border-radius: 4px;
   object-fit: cover;
   object-position: top center;
   display: block;
   background: #070b12;
   flex-shrink: 0;
 }
-.unit-hero-tag {
+.unit-hero-tag, .unit-core-tag, .unit-own-tag {
   position: absolute;
-  top: 1px;
-  left: 1px;
-  background: #9a7424;
-  color: #fff6df;
+  top: 2px;
   font-size: 8px;
   font-weight: 700;
   padding: 0 3px;
+  border-radius: 3px;
   line-height: 1.3;
   z-index: 2;
 }
-.unit-core-tag {
-  position: absolute;
-  top: 1px;
-  right: 1px;
-  background: #b92b2b;
-  color: #fff;
-  font-size: 8px;
-  font-weight: 700;
-  padding: 0 3px;
-  line-height: 1.3;
-  z-index: 2;
-}
-.unit-own-tag {
-  position: absolute;
-  top: 1px;
-  left: 1px;
-  background: #1f7a4c;
-  color: #fff;
-  font-size: 8px;
-  font-weight: 700;
-  padding: 0 3px;
-  line-height: 1.3;
-  z-index: 2;
-}
+.unit-hero-tag { left: 2px; background: #13315C; color: #F2E8CF; }
+.unit-core-tag { right: 2px; background: #C62828; color: #FFF; }
+.unit-own-tag { left: 2px; background: #2A8F7D; color: #FFF; }
 .unit-name {
   margin-top: 2px;
   font-size: 9px;
   line-height: 1.25;
   height: 12px;
-  color: var(--text-bright);
+  color: var(--text-primary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-/* 主角技能栏 */
 .mc-skills-bar {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 4px;
-  margin-top: 5px;
-  padding: 4px 6px;
-  background: #0b111c;
-  border: 1px solid rgba(43, 61, 87, 0.75);
-  border-left: 2px solid var(--border-gold);
+  margin-top: 6px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: var(--bg-row);
+  border: 1px solid var(--border-hair);
   font-size: 10px;
 }
-.mc-skills-lbl {
-  color: var(--text-gold);
-  font-weight: 700;
-  margin-right: 2px;
-  white-space: nowrap;
-}
+.mc-skills-lbl { color: var(--text-secondary); font-weight: 700; margin-right: 2px; white-space: nowrap; }
 .mc-skill-chip {
-  padding: 1px 5px;
-  background: #162336;
-  border: 1px solid var(--border-steel);
-  color: #e4eef9;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--bg-surface-elev);
+  border: 1px solid var(--border-hair);
+  color: var(--text-primary);
   font-size: 9.5px;
   white-space: nowrap;
 }
 
 .grid-strip-label {
-  margin-top: 7px;
-  margin-bottom: 3px;
-  font-size: 10px;
-  color: var(--text-gold);
-  font-weight: 600;
+  margin-top: 8px;
+  margin-bottom: 4px;
+  font-size: 10.5px;
+  color: var(--text-secondary);
+  font-weight: 700;
   display: flex;
   justify-content: space-between;
   align-items: center;
 }
 
-/* 攻略站同款武器盘：左主手竖版完整大卡 + 右 3×3 九宫格（7:4 原比例无裁剪！） */
 .weapon-layout {
   display: grid;
-  grid-template-columns: 84px 1fr;
+  grid-template-columns: 78px 1fr;
   gap: 6px;
   align-items: stretch;
 }
@@ -314,17 +1121,17 @@ body.is-mini .mini-shell {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  background: #0d1522;
-  border: 1px solid var(--border-gold);
+  background: var(--bg-row);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
   padding: 3px;
   text-align: center;
 }
-.mainhand-card.is-core {
-  box-shadow: inset 0 0 0 1px rgba(217, 67, 67, 0.45);
-}
+.mainhand-card.is-core { border-color: var(--semantic-red-border); }
 .mh-tag {
-  background: #9a7424;
-  color: #fff8e4;
+  background: var(--bg-chrome);
+  color: var(--text-on-chrome);
+  border-radius: 3px;
   font-size: 8.5px;
   font-weight: 700;
   padding: 1px 4px;
@@ -332,7 +1139,8 @@ body.is-mini .mini-shell {
 }
 .mainhand-card img {
   width: 100%;
-  height: 152px;
+  height: 142px;
+  border-radius: 4px;
   object-fit: contain;
   display: block;
   background: #070b12;
@@ -347,50 +1155,50 @@ body.is-mini .mini-shell {
   position: relative;
   display: flex;
   flex-direction: column;
-  background: #0a1019;
-  border: 1px solid var(--border-steel);
+  background: var(--bg-row);
+  border: 1px solid var(--border-hair);
+  border-radius: 6px;
   padding: 2px;
   text-align: center;
   min-width: 0;
 }
-.weapon-card.is-core { border-color: var(--border-gold); }
+.weapon-card.is-core { border-color: var(--border-strong); }
 .weapon-card.is-empty {
   border-style: dashed;
-  border-color: rgba(43, 61, 87, 0.55);
-  background: rgba(7, 11, 18, 0.5);
   justify-content: center;
   align-items: center;
-  min-height: 62px;
-  color: rgba(158, 176, 196, 0.4);
+  min-height: 58px;
+  color: var(--text-muted);
   font-size: 9px;
 }
 .weapon-card img {
   width: 100%;
   aspect-ratio: 7 / 4;
   height: auto;
+  border-radius: 4px;
   object-fit: contain;
   display: block;
   background: #070b12;
 }
 .weapon-cnt {
   position: absolute;
-  top: 1px;
-  right: 1px;
-  background: rgba(14, 19, 29, 0.92);
-  border: 1px solid var(--border-gold-dim);
-  color: var(--text-gold);
+  top: 2px;
+  right: 2px;
+  border-radius: 3px;
+  background: rgba(4, 7, 26, 0.88);
+  border: 1px solid rgba(242, 232, 207, 0.45);
+  color: #F2E8CF;
   font-size: 8px;
   font-weight: 700;
   padding: 0 3px;
   z-index: 2;
 }
 
-/* 攻略站同款召唤盘：上排 主召 + 好友（大卡），下排 副召 1~4（7:4 原比例无裁剪！） */
 .sum-top-row {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 5px;
-  margin-bottom: 5px;
+  gap: 6px;
+  margin-bottom: 6px;
 }
 .sum-sub-row {
   display: grid;
@@ -401,26 +1209,19 @@ body.is-mini .mini-shell {
   position: relative;
   display: flex;
   flex-direction: column;
-  background: #0a1019;
-  border: 1px solid var(--border-steel);
+  background: var(--bg-row);
+  border: 1px solid var(--border-hair);
+  border-radius: 6px;
   padding: 2px;
   text-align: center;
   min-width: 0;
 }
-.summon-card.is-main {
-  border-color: var(--border-gold);
-  background: #131e30;
-}
-.summon-card.is-empty {
-  border-style: dashed;
-  border-color: rgba(43, 61, 87, 0.55);
-  background: rgba(7, 11, 18, 0.5);
-}
+.summon-card.is-main { border-color: var(--border-strong); }
+.summon-card.is-empty { border-style: dashed; }
 .sum-slot-lbl {
   font-size: 8.5px;
-  color: var(--text-gold);
-  background: rgba(14, 19, 29, 0.9);
-  border-bottom: 1px solid rgba(43, 61, 87, 0.6);
+  font-weight: 700;
+  color: var(--text-secondary);
   margin-bottom: 2px;
   padding: 1px 2px;
   white-space: nowrap;
@@ -429,6 +1230,7 @@ body.is-mini .mini-shell {
   width: 100%;
   aspect-ratio: 7 / 4;
   height: auto;
+  border-radius: 4px;
   object-fit: contain;
   display: block;
   background: #070b12;
@@ -438,99 +1240,75 @@ body.is-mini .mini-shell {
   display: flex;
   align-items: center;
   justify-content: center;
-  color: rgba(158, 176, 196, 0.4);
+  color: var(--text-muted);
   font-size: 9px;
 }
-.sum-extra-line {
-  margin-top: 4px;
-  font-size: 9.5px;
-  color: var(--text-muted);
-}
-.ev-remain-pill {
-  padding: 1px 5px;
-  font-size: 9.5px;
-  font-weight: 700;
-  border: 1px solid var(--border-gold-dim);
-  background: rgba(200, 162, 82, 0.14);
-  color: #ffe399;
-  white-space: nowrap;
-}
-.ev-remain-pill.urgent {
-  border-color: var(--accent-red);
-  background: rgba(230, 82, 82, 0.2);
-  color: #ff9c9c;
-}
-.fresh-badge {
-  display: inline-block;
-  padding: 0 5px;
-  font-size: 9.5px;
-  border: 1px solid #38c780;
-  color: #7af0b3;
-  background: rgba(56, 199, 128, 0.12);
-}
-.stale-badge {
-  display: inline-block;
-  padding: 0 5px;
-  font-size: 9.5px;
-  border: 1px solid #e65252;
-  color: #ff9c9c;
-  background: rgba(230, 82, 82, 0.14);
-}
+.sum-extra-line { margin-top: 4px; font-size: 10px; color: var(--text-muted); }
 
-/* 仓库搜索框与卡片列表 */
+/* ==========================================================================
+   Inventory Search, Rows & Species Uncap Breakdown
+   ========================================================================== */
 .search-input {
   width: 100%;
   padding: 6px 8px;
-  background: #0a0f18;
-  border: 1px solid var(--border-steel);
-  color: var(--text-bright);
+  border-radius: 6px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-hair);
+  color: var(--text-primary);
   font-family: var(--body-font);
   font-size: 11.5px;
   outline: none;
+  transition: border-color 140ms var(--ease-linear);
 }
-.search-input:focus { border-color: var(--border-gold); }
+.search-input:focus { border-color: var(--accent-main); }
+
 .inv-grid {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
 }
 .inv-row {
   display: flex;
   align-items: center;
   gap: 8px;
   padding: 6px 8px;
-  background: #101826;
-  border: 1px solid rgba(43, 61, 87, 0.75);
+  border-radius: 6px;
+  background: var(--bg-row);
+  border: 1px solid var(--border-hair);
+  min-width: 0;
 }
 .inv-row.is-clickable {
   cursor: pointer;
-  transition: border-color 0.12s, background 0.12s;
+  transition: border-color 140ms var(--ease-linear), background 140ms var(--ease-linear);
 }
 .inv-row.is-clickable:hover {
-  border-color: var(--border-gold);
-  background: #162336;
+  border-color: var(--border-strong);
+  background: var(--bg-row-hover);
 }
 .inv-thumb {
   width: 38px;
   height: 38px;
+  border-radius: 4px;
   object-fit: cover;
-  border: 1px solid var(--border-gold-dim);
+  border: 1px solid var(--border-hair);
   background: #070b12;
   flex-shrink: 0;
 }
 .inv-thumb-wide {
-  width: 58px;
-  height: 34px;
+  width: 56px;
+  height: 32px;
+  border-radius: 4px;
   object-fit: contain;
-  border: 1px solid var(--border-gold-dim);
+  border: 1px solid var(--border-hair);
   background: #070b12;
   flex-shrink: 0;
 }
 .inv-count-pill {
   padding: 2px 7px;
-  background: rgba(200, 162, 82, 0.16);
-  border: 1px solid var(--border-gold);
-  color: #ffe399;
+  border-radius: 4px;
+  background: var(--bg-surface-elev);
+  border: 1px solid var(--border-strong);
+  color: var(--text-primary);
   font-size: 11px;
   font-weight: 700;
   white-space: nowrap;
@@ -541,280 +1319,27 @@ body.is-mini .mini-shell {
   justify-content: space-between;
   gap: 8px;
   padding: 6px 8px;
-  background: #0d1522;
-  border: 1px solid rgba(43, 61, 87, 0.75);
-  border-left: 3px solid var(--border-gold);
+  border-radius: 6px;
+  background: var(--bg-row);
+  border: 1px solid var(--border-hair);
+  border-left: 3px solid var(--accent-main);
 }
 .filter-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 4px;
-}
-.status-dot {
-  color: #86f2ba;
-  font-size: 11px;
-}
-
-/* 5 主标签栏 */
-.top-tabs {
-  display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  background: #0c121b;
-  border-bottom: 1px solid var(--border-steel);
-}
-.tab-btn {
-  position: relative;
-  background: transparent;
-  border: none;
-  border-right: 1px solid rgba(43, 61, 87, 0.55);
-  color: var(--text-muted);
-  font-family: var(--body-font);
-  font-size: 11.5px;
-  font-weight: 500;
-  padding: 9px 4px;
-  cursor: pointer;
-  transition: background 0.12s, color 0.12s;
-}
-.tab-btn:last-child { border-right: none; }
-.tab-btn:hover { background: rgba(26, 43, 66, 0.45); color: var(--text-bright); }
-.tab-btn.active {
-  background: rgba(26, 43, 66, 0.72);
-  color: var(--text-gold);
-  font-weight: 600;
-}
-.tab-btn.active::after {
-  content: '';
-  position: absolute;
-  left: 0; right: 0; bottom: 0;
-  height: 2px;
-  background: var(--border-gold);
-}
-
-/* 主滚动体 */
-.panel-body {
-  padding: 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  max-height: calc(100vh - 76px);
-  overflow-y: auto;
-}
-.panel-body::-webkit-scrollbar { width: 5px; }
-.panel-body::-webkit-scrollbar-track { background: #0a0e16; }
-.panel-body::-webkit-scrollbar-thumb { background: #2c415e; }
-
-/* GBF 金属分区饰带 */
-.ribbon {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 4px 10px;
-  background: var(--bg-ribbon);
-  border-top: 1px solid var(--border-gold);
-  border-bottom: 1px solid var(--border-gold);
-  color: var(--text-gold);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-}
-.ribbon::before, .ribbon::after {
-  content: '──';
-  color: var(--border-gold-dim);
-  font-weight: 400;
-}
-
-/* 硬朗方框容器 */
-.box {
-  background: var(--bg-panel);
-  border: 1px solid var(--border-steel);
-  padding: 10px 12px;
-}
-.box.accent-gold { border-left: 3px solid var(--border-gold); }
-.box.accent-red { border-left: 3px solid var(--accent-red); }
-.box.accent-cyan { border-left: 3px solid var(--accent-cyan); }
-.box.accent-green { border-left: 3px solid var(--accent-green); }
-.box.accent-purple { border-left: 3px solid var(--accent-purple); }
-.box.dashed-gold {
-  background: var(--bg-subtle);
-  border: 1px dashed var(--border-gold);
-}
-.box.warn-red {
-  background: #241216;
-  border: 1px solid var(--accent-red);
-  border-left: 3px solid var(--accent-red);
-}
-
-/* KPI 4 栏条 */
-.kpi-strip {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  background: var(--bg-panel);
-  border: 1px solid var(--border-steel);
-  border-left: 3px solid var(--accent-red);
-}
-.kpi-cell {
-  padding: 8px 6px;
-  text-align: center;
-  border-right: 1px solid rgba(43, 61, 87, 0.65);
-}
-.kpi-cell:last-child { border-right: none; }
-.kpi-num { font-size: 14px; font-weight: 700; color: var(--text-bright); }
-.kpi-num.warn { color: #ff8080; }
-.kpi-num.ok { color: #7af0b3; }
-.kpi-lbl { font-size: 10px; color: var(--text-muted); margin-top: 2px; }
-
-/* 矢量进度条 */
-.vbar {
-  width: 100%;
-  height: 5px;
-  background: #090d14;
-  border: 1px solid #24344c;
-  margin-top: 6px;
-  overflow: hidden;
-}
-.vbar-fill {
-  height: 100%;
-  background: var(--border-gold);
-  transition: width 0.25s ease;
-}
-
-/* 任务行 */
-.task-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 6px 0;
-  border-bottom: 1px solid rgba(43, 61, 87, 0.45);
-}
-.task-row:last-child { border-bottom: none; }
-.task-left {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  cursor: pointer;
-}
-.task-check {
-  width: 14px;
-  height: 14px;
-  border: 1px solid var(--border-gold);
-  background: #0a1019;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 10px;
-  color: var(--accent-green);
-  flex-shrink: 0;
-}
-.task-row.done .task-text { color: var(--text-muted); text-decoration: line-through; }
-.task-reward { color: var(--text-gold); font-size: 11px; white-space: nowrap; }
-
-/* 按钮 */
-.btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  padding: 5px 10px;
-  font-family: var(--body-font);
-  font-size: 11px;
-  font-weight: 600;
-  cursor: pointer;
-  border: 1px solid var(--border-steel);
-  background: #172438;
-  color: var(--text-bright);
-  transition: background 0.12s, border-color 0.12s;
-}
-.btn:hover { background: #21344f; border-color: var(--border-gold); }
-.btn-gold {
-  background: #233349;
-  border: 1px solid var(--border-gold);
-  color: var(--text-gold);
-}
-.btn-gold:hover { background: #2e4361; color: #fff2cc; }
-.btn-sm { padding: 3px 7px; font-size: 10.5px; }
-.btn-block { width: 100%; }
-
-/* 六属 2×3 网格 */
-.el-grid {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 8px;
-}
-.el-tile {
-  background: var(--bg-panel);
-  border: 1px solid var(--border-steel);
-  padding: 9px 10px;
-}
-.el-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-}
-.el-sub {
-  font-size: 10.5px;
-  color: var(--text-muted);
-  margin-top: 4px;
-}
-
-/* 可选属性选择芯片 */
-.el-chip-row {
-  display: flex;
-  flex-wrap: wrap;
   gap: 6px;
-  margin-top: 8px;
 }
-.el-chip {
-  padding: 4px 9px;
-  border: 1px solid var(--border-steel);
-  background: #0e1622;
-  color: var(--text-muted);
-  font-size: 11px;
-  cursor: pointer;
-}
-.el-chip.selected {
-  border-color: var(--border-gold);
-  background: #22324a;
-  color: var(--text-gold);
-  font-weight: 600;
-}
+.status-dot { color: var(--semantic-done); font-size: 11px; font-weight: 600; }
 
-/* 材料行 + 长按进度条 */
-.mat-row {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 8px 10px;
-  border-bottom: 1px solid rgba(43, 61, 87, 0.55);
-  cursor: pointer;
-  overflow: hidden;
-}
-.mat-row:last-child { border-bottom: none; }
-.mat-row:hover { background: rgba(26, 43, 66, 0.45); }
-.mat-hold-fill {
-  position: absolute;
-  left: 0; top: 0; bottom: 0;
-  width: 0%;
-  background: rgba(200, 162, 82, 0.22);
-  pointer-events: none;
-  transition: width 0s linear;
-}
-.mat-row.holding .mat-hold-fill {
-  width: 100%;
-  transition: width 0.5s linear;
-}
-.mat-gap { font-weight: 700; color: #ff9c9c; font-size: 11px; }
-.mat-gap.ok { color: #7af0b3; }
-
-/* 溯源底栏（所有刷点/配队强制展示） */
+/* ==========================================================================
+   Provenance Footer, Slide-Over Drawer & Hover Preview Card
+   ========================================================================== */
 .provenance {
-  margin-top: 7px;
+  margin-top: 8px;
   padding-top: 6px;
-  border-top: 1px dashed rgba(200, 162, 82, 0.32);
+  border-top: 1px dashed var(--border-hair);
   font-size: 10.5px;
   color: var(--text-muted);
   display: flex;
@@ -823,13 +1348,13 @@ body.is-mini .mini-shell {
   gap: 6px;
   flex-wrap: wrap;
 }
-.provenance a { color: var(--text-gold); font-weight: 500; }
 
-/* 二级抽屉覆盖层 */
 .drawer-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(6, 9, 15, 0.92);
+  background: var(--drawer-backdrop);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
   z-index: 900;
   display: none;
   flex-direction: column;
@@ -842,12 +1367,11 @@ body.is-mini .mini-shell {
   gap: 8px;
   padding: 10px 12px;
   background: var(--bg-chrome);
-  border-bottom: 1px solid var(--border-gold);
+  color: var(--text-on-chrome);
+  border-bottom: 1px solid var(--border-strong);
 }
-.drawer-head button {
-  white-space: nowrap;
-  flex-shrink: 0;
-}
+.drawer-head .gbf-art { color: var(--text-on-chrome); }
+.drawer-head button { white-space: nowrap; flex-shrink: 0; }
 .drawer-body {
   padding: 10px;
   overflow-y: auto;
@@ -857,140 +1381,78 @@ body.is-mini .mini-shell {
   flex: 1;
 }
 
-/* 鼠标悬浮实图卡片（Hover Icon Preview） */
 .hover-card {
   position: fixed;
   z-index: 2000;
-  width: 288px;
-  background: #0d1420;
-  border: 1px solid var(--border-gold);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.85), inset 0 0 0 1px rgba(200, 162, 82, 0.2);
+  width: 280px;
+  background: var(--bg-surface-solid);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  box-shadow: 0 12px 28px rgba(4, 7, 26, 0.45);
   padding: 10px;
   pointer-events: none;
   display: none;
 }
 .hover-card.visible { display: block; }
-.hover-card-top {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-}
+.hover-card-top { display: flex; gap: 10px; align-items: center; }
 .hover-icon {
-  width: 56px;
-  height: 56px;
+  width: 52px;
+  height: 52px;
+  border-radius: 6px;
   object-fit: cover;
-  border: 1px solid var(--border-gold);
+  border: 1px solid var(--border-strong);
   background: #070b12;
   flex-shrink: 0;
 }
 .hover-meta-tag {
   display: inline-block;
-  padding: 1px 5px;
+  padding: 1px 6px;
+  border-radius: 4px;
   font-size: 10px;
-  background: var(--bg-ribbon);
-  border: 1px solid var(--border-gold-dim);
-  color: var(--text-gold);
+  font-weight: 700;
+  background: var(--bg-chrome);
+  color: var(--text-on-chrome);
   margin-bottom: 3px;
 }
 .hover-name {
-  font-family: var(--art-font);
-  font-size: 13px;
-  color: #fff5db;
+  font-family: var(--body-font);
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-primary);
   line-height: 1.25;
 }
 .hover-en { font-size: 10px; color: var(--text-muted); }
 .hover-desc {
   margin-top: 8px;
   padding-top: 6px;
-  border-top: 1px solid rgba(43, 61, 87, 0.7);
+  border-top: 1px solid var(--border-hair);
   font-size: 11px;
-  color: #dce6f2;
+  color: var(--text-secondary);
 }
-.hover-src {
-  margin-top: 5px;
-  font-size: 10px;
-  color: var(--text-gold);
-}
+.hover-src { margin-top: 5px; font-size: 10px; color: var(--accent-main); font-weight: 600; }
 
-/* 开关行 */
+/* ==========================================================================
+   Settings & 1:1 In-Game Filter Drawer
+   ========================================================================== */
 .setting-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 7px 0;
-  border-bottom: 1px solid rgba(43, 61, 87, 0.45);
+  gap: 8px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border-hair);
 }
 .setting-row:last-child { border-bottom: none; }
-.seg-group { display: flex; border: 1px solid var(--border-steel); }
-.seg-btn {
-  padding: 4px 8px;
-  font-size: 10.5px;
-  background: #0d1420;
-  color: var(--text-muted);
-  border: none;
-  border-right: 1px solid var(--border-steel);
-  cursor: pointer;
-}
-.seg-btn:last-child { border-right: none; }
-.seg-btn.active { background: #243854; color: var(--text-gold); font-weight: 600; }
 
-/* 原风中文角标实时预览盒 */
-.badge-preview-stage {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
-  margin-top: 8px;
-}
-.preview-tile {
-  background: #0a1019;
-  border: 1px solid var(--border-steel);
-  padding: 8px 6px;
-  text-align: center;
-}
-.preview-tile-lbl { font-size: 10px; color: var(--text-muted); margin-bottom: 6px; }
-.mock-diamond {
-  position: relative;
-  width: 68px;
-  height: 68px;
-  margin: 0 auto;
-  background: linear-gradient(180deg, #982228 0%, #4d0d13 100%);
-  border: 2px solid #d4af5a;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: #fff6e0;
-  font-family: var(--art-font);
-  font-size: 13px;
-  font-weight: 700;
-  text-shadow: 0 1px 3px #000;
-}
-.mock-native-badge {
-  position: absolute;
-  left: 4px; right: 4px; bottom: 4px;
-  padding: 1px 4px;
-  background: linear-gradient(180deg, rgba(24, 14, 14, 0.94), rgba(10, 6, 8, 0.96));
-  border: 1px solid #d4af5a;
-  color: #fff3d1;
-  font-family: var(--art-font);
-  font-size: 11px;
-  letter-spacing: 0.14em;
-  text-shadow: 0 1px 2px #000;
-}
-.mock-native-badge.center {
-  bottom: auto;
-  top: 50%;
-  transform: translateY(-50%);
-  padding: 3px 4px;
-  font-size: 13px;
-}
-
-/* ── v2.2.0 1:1 游戏内完整多页签多选筛选抽屉 ── */
 .igf-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-bottom: 8px; }
 .igf-tabs.cols-2 { grid-template-columns: repeat(2, 1fr); }
 .igf-sec-title {
-  font-size: 10.5px; font-weight: 700; color: var(--text-gold);
-  margin: 8px 0 5px; padding-bottom: 3px; border-bottom: 1px solid rgba(200,162,82,0.3);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  margin: 8px 0 5px;
+  padding-bottom: 3px;
+  border-bottom: 1px solid var(--border-hair);
 }
 .igf-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 5px; }
 .igf-grid.cols-3 { grid-template-columns: repeat(3, 1fr); }
@@ -998,25 +1460,82 @@ body.is-mini .mini-shell {
 .igf-grid.cols-5 { grid-template-columns: repeat(5, 1fr); }
 .igf-grid.cols-6 { grid-template-columns: repeat(6, 1fr); }
 .igf-opt {
-  padding: 5px 4px; font-size: 10.5px; text-align: center; cursor: pointer;
-  background: #121b28; border: 1px solid var(--border-steel); color: #dce6f2;
-  transition: border-color 0.12s, background 0.12s;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  padding: 5px 4px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  text-align: center;
+  cursor: pointer;
+  background: var(--bg-row);
+  border: 1px solid var(--border-hair);
+  color: var(--text-primary);
+  transition: border-color 140ms var(--ease-linear), background 140ms var(--ease-linear);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.igf-opt:hover { border-color: var(--border-gold-dim); }
+.igf-opt:hover { border-color: var(--border-strong); }
 .igf-opt.active {
-  background: #1f3352; border-color: var(--border-gold); color: #fff5d6;
-  font-weight: 700; box-shadow: inset 0 0 0 1px rgba(200,162,82,0.55);
+  background: var(--bg-chrome);
+  border-color: var(--border-strong);
+  color: var(--text-on-chrome);
+  font-weight: 700;
 }
 .igf-footer {
-  display: flex; gap: 6px; margin-top: 10px; padding-top: 8px;
-  border-top: 1px solid var(--border-gold-dim);
+  display: flex;
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-hair);
 }
 .igf-reset-btn {
-  background: #4d191f; border: 1px solid #c94650; color: #ffd4d8;
-  padding: 6px 10px; font-size: 11px; font-weight: 700; cursor: pointer;
+  border-radius: 4px;
+  background: var(--semantic-red-bg);
+  border: 1px solid var(--semantic-red-border);
+  color: var(--semantic-red);
+  padding: 6px 10px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
 }
 .igf-apply-btn {
-  flex: 1; background: #1e3b5c; border: 1px solid var(--border-gold); color: #fff5d6;
-  padding: 6px 10px; font-size: 11.5px; font-weight: 700; cursor: pointer;
+  flex: 1;
+  border-radius: 4px;
+  background: var(--bg-chrome);
+  border: 1px solid var(--border-strong);
+  color: var(--text-on-chrome);
+  padding: 6px 10px;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* ==========================================================================
+   Ultra-Compact Layout Preset (340×560) & Reduced Motion
+   ========================================================================== */
+[data-layout="ultra_tabs"] .panel-body {
+  padding: 8px;
+  gap: 8px;
+}
+[data-layout="ultra_tabs"] .box,
+[data-layout="ultra_tabs"] .stage-hero {
+  padding: 8px 10px;
+}
+[data-layout="ultra_tabs"] .brand-title-art {
+  font-size: 11.5px;
+}
+
+@media (max-width: 356px) {
+  .top-chrome { padding: 7px 8px; }
+  .brand-title-art { font-size: 11.5px; letter-spacing: 0.03em; }
+  .panel-body { padding: 8px; gap: 8px; }
+  .box, .stage-hero { padding: 8px 10px; }
+  .weapon-layout { grid-template-columns: 68px 1fr; }
+  .rare-grid { gap: 4px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
 }

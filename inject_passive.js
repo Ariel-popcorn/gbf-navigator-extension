@@ -9,7 +9,7 @@
 //   4. 彻底停止从 /party/deck 误写无 loc 武器/召唤幽灵副本，消灭重复计数；
 //   5. 实时拦截抽卡/领箱/突破/强化/移仓/拆解/出售/转仓类型，防抖静默增量补拉第 1 页！
 (() => {
-  const ENGINE_VER = '2.3.0';
+  const ENGINE_VER = '2.4.0';
   const EL_MAP = { 1: 'fire', 2: 'water', 3: 'earth', 4: 'wind', 5: 'light', 6: 'dark' };
   const ATTR_SHARDS = [
     ['fire', '100000'],
@@ -113,11 +113,15 @@
   }
 
   function normalizeEventRoute(href) {
-    const r = String(href || '').replace(/^#\/?/, '').replace(/\/+$/, '');
+    return String(href || '').replace(/^#\/?/, '').replace(/\/+$/, '').trim();
+  }
+
+  function eventDedupeKey(href) {
+    const r = normalizeEventRoute(href).toLowerCase();
     const mEv = r.match(/^(event\/[^/]+)/i);
-    if (mEv) return mEv[1].toLowerCase();
+    if (mEv) return mEv[1];
     const mSky = r.match(/^(skyscope_campaign\/[^/]+)/i);
-    if (mSky) return mSky[1].toLowerCase();
+    if (mSky) return mSky[1];
     return r;
   }
 
@@ -170,7 +174,7 @@
   }
 
   function isGarbagePromoRoute(href) {
-    return /^(?:gacha\/|campaign\/prebuiltset|shop\/|present|news\/|mypage)/i.test(href || '');
+    return /^(?:gacha\/|campaign\/prebuiltset|shop\/|present|news\/|mypage|archive\/|sidestory)/i.test(href || '');
   }
 
   function localizeBannerTitle(href, alt, kind) {
@@ -204,18 +208,19 @@
     const seen = new Set();
     const els = doc.querySelectorAll('[data-href*="event/"], [data-href*="campaign"], .btn-event-banner, .prt-campaign-banners [data-href], .btn-mission-banner');
     for (const el of els) {
-      const normHref = normalizeEventRoute(el.getAttribute('data-href') || '');
-      if (!normHref || seen.has(normHref) || isGarbagePromoRoute(normHref)) continue;
-      seen.add(normHref);
+      const fullHref = normalizeEventRoute(el.getAttribute('data-href') || '');
+      const dedupeKey = eventDedupeKey(fullHref);
+      if (!fullHref || seen.has(dedupeKey) || isGarbagePromoRoute(fullHref)) continue;
+      seen.add(dedupeKey);
       const img = el.querySelector('img');
       const alt = (img?.getAttribute('alt') || el.getAttribute('title') || el.textContent || '').replace(/\s+/g, ' ').trim();
       const rawTxt = (el.textContent || '').replace(/\s+/g, ' ').trim();
-      const kind = classifyEvent(normHref, alt);
+      const kind = classifyEvent(fullHref, alt);
       const tm = parseRemainToEndMs(`${alt} ${rawTxt}`);
       found.push({
-        name: localizeBannerTitle(normHref, alt, kind),
+        name: localizeBannerTitle(fullHref, alt, kind),
         kind,
-        route: normHref,
+        route: fullHref,
         startMs: tm.startMs || 0,
         endMs: tm.endMs || 0
       });
@@ -509,7 +514,13 @@
       if (window.Game && window.Game.userId) emit({ gameSessionReady: true });
       if (data?.data) {
         const evs = parseEventsFromHtml(data.data);
-        if (evs.length > 0) { counts.events = evs.length; emit({ liveEvents: evs }); }
+        if (url.includes('/mypage/content')) {
+          counts.events = evs.length;
+          emit({ liveEvents: evs, replaceLiveEvents: true });
+        } else if (evs.length > 0) {
+          counts.events = evs.length;
+          emit({ liveEvents: evs });
+        }
       }
     }
     if (url.includes('/quest/content/index') && data?.data) {
@@ -921,12 +932,18 @@
       const mpEvs = mp?.data?.data ? parseEventsFromHtml(mp.data.data) : [];
       for (const ev of mpEvs.slice(0, 4)) {
         if (!ev.endMs && /^event\//i.test(ev.route)) {
-          const slug = ev.route.replace(/^event\//i, '');
-          const r1 = await callGameApi(`${slug}/top/content/index`, 'GET');
-          if (!r1.ok) { await sleep(120); await callGameApi(`${slug}/top/content/newindex`, 'GET'); }
+          const baseEv = ev.route.match(/^(event\/[^/]+)/i)?.[1] || ev.route;
+          const slug = baseEv.replace(/^event\//i, '');
+          const r0 = await callGameApi(`${baseEv}/top/content/index`, 'GET');
+          if (!r0.ok) {
+            await sleep(100);
+            const r1 = await callGameApi(`${slug}/top/content/index`, 'GET');
+            if (!r1.ok) { await sleep(100); await callGameApi(`${slug}/top/content/newindex`, 'GET'); }
+          }
           await sleep(120);
         } else if (!ev.endMs && /^skyscope_campaign\//i.test(ev.route)) {
-          await callGameApi(`${ev.route}/content/index`, 'GET');
+          const baseSky = ev.route.match(/^(skyscope_campaign\/[^/]+)/i)?.[1] || ev.route;
+          await callGameApi(`${baseSky}/content/index`, 'GET');
           await sleep(120);
         }
       }

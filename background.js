@@ -1,4 +1,4 @@
-// GBF 领航员 · Background Service Worker (MV3 v2.1.0 — 单一数据源 SSOT + 零假数据版)
+// GBF 领航员 · Background Service Worker (MV3 v2.4.0 — 单一数据源 SSOT + 双主题 + 账号阶段诊断)
 // 1. 彻底删除假的 sandbox_aap / 写死默认卡池 UP / 冗余 ownedCharIds & materialInventory 副本
 // 2. 所有稀有资源严格由唯一的 inventory.materials 实时派生（空库保持 null 显示 "--"，绝不误报 0）
 // 3. 完整支持日(04:00) / 周(周一04:00) / 月(1日04:00) 自动重置，以及用户自定义增删待办任务
@@ -7,6 +7,9 @@
 const DEFAULT_SETTINGS = {
   panelVisible: false,
   miniMode: false,
+  theme: 'dark',
+  layoutMode: 'compact_drawer',
+  stageOverride: 'auto',
   panelOpacity: 0.96,
   inGameGachaPopup: true,
   translationEnabled: true,
@@ -141,22 +144,65 @@ function classifyZhEvent(title) {
 }
 
 function normalizeEventRoute(route) {
-  const r = String(route || '').replace(/^#\/?/, '').replace(/\/+$/, '');
-  if (!r) return '';
-  // 将 event/godslayer/title、event/godslayer/top 等子页归并为主路由，彻底消灭重复项！
-  const mEv = r.match(/^(event\/[^/]+)/i);
-  if (mEv) return mEv[1].toLowerCase();
-  const mSky = r.match(/^(skyscope_campaign\/[^/]+)/i);
-  if (mSky) return mSky[1].toLowerCase();
-  return r.toLowerCase();
+  return String(route || '').replace(/^#\/?/, '').replace(/\/+$/, '').trim();
 }
 
-function parseBjtTime(str, isEnd) {
-  const m = String(str || '').trim().match(/(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?(?:[\sT]+(\d{1,2}):(\d{2}))?/);
-  if (!m) return 0;
-  const hh = m[4] != null ? Number(m[4]) : (isEnd ? 23 : 0);
-  const mi = m[5] != null ? Number(m[5]) : (isEnd ? 59 : 0);
-  return Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), hh - 8, mi, 0);
+function eventDedupeKey(route) {
+  const r = normalizeEventRoute(route).toLowerCase();
+  if (!r) return '';
+  const mEv = r.match(/^(event\/[^/]+)/i);
+  if (mEv) return mEv[1];
+  const mSky = r.match(/^(skyscope_campaign\/[^/]+)/i);
+  if (mSky) return mSky[1];
+  return r;
+}
+
+function isExcludedEventRoute(route) {
+  const r = normalizeEventRoute(route).toLowerCase();
+  return /^(?:gacha\/|campaign\/prebuiltset|shop\/|present|news\/|mypage|archive\/|sidestory)/i.test(r);
+}
+
+function parseBjtTime(str, isEnd, refYear = new Date().getFullYear()) {
+  const s = String(str || '').trim();
+  const mFull = s.match(/(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?(?:[\sT]+(\d{1,2}):(\d{2}))?/);
+  if (mFull) {
+    const hh = mFull[4] != null ? Number(mFull[4]) : (isEnd ? 23 : 0);
+    const mi = mFull[5] != null ? Number(mFull[5]) : (isEnd ? 59 : 0);
+    return Date.UTC(Number(mFull[1]), Number(mFull[2]) - 1, Number(mFull[3]), hh - 8, mi, 0);
+  }
+  const mShort = s.match(/^(\d{1,2})[-/.月](\d{1,2})日?(?:[\sT]+(\d{1,2}):(\d{2}))?$/);
+  if (mShort) {
+    const hh = mShort[3] != null ? Number(mShort[3]) : (isEnd ? 23 : 0);
+    const mi = mShort[4] != null ? Number(mShort[4]) : (isEnd ? 59 : 0);
+    return Date.UTC(refYear, Number(mShort[1]) - 1, Number(mShort[2]), hh - 8, mi, 0);
+  }
+  return 0;
+}
+
+function parseCrossYearRangeBjt(startStr, endStr, nowMs = Date.now()) {
+  const refYear = new Date(nowMs + 8 * 3600000).getUTCFullYear();
+  let startMs = parseBjtTime(startStr, false, refYear);
+  let endMs = parseBjtTime(endStr, true, refYear);
+  if (!startMs || !endMs) return { startMs: 0, endMs: 0 };
+  const hasStartYear = /\d{4}/.test(String(startStr || ''));
+  const hasEndYear = /\d{4}/.test(String(endStr || ''));
+  if (endMs < startMs) {
+    if (!hasEndYear) {
+      endMs = parseBjtTime(endStr, true, refYear + 1);
+    } else if (!hasStartYear) {
+      startMs = parseBjtTime(startStr, false, refYear - 1);
+    }
+  }
+  // 跨年 1 月份回看去年 12 月开的活动（无年份时自动对齐）
+  if (!hasStartYear && !hasEndYear && startMs > nowMs + 180 * 86400000) {
+    const prevStart = parseBjtTime(startStr, false, refYear - 1);
+    const prevEnd = endMs < startMs ? parseBjtTime(endStr, true, refYear) : parseBjtTime(endStr, true, refYear - 1);
+    if (prevStart <= nowMs && nowMs < prevEnd) {
+      startMs = prevStart;
+      endMs = prevEnd;
+    }
+  }
+  return { startMs, endMs };
 }
 
 function fmtBjt(ms) {
@@ -168,8 +214,8 @@ function cleanWikiVal(v) {
   return String(v || '').replace(/<!--[\s\S]*?-->/g, '').replace(/\[\[(?:[^|\]]+\|)?([^\]]+)\]\]/g, '$1').replace(/'''+/g, '').replace(/''/g, '').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
 }
 
-function parseHuijiActivityTemplates(wikitext) {
-  const now = Date.now();
+function parseHuijiActivityTemplates(wikitext, nowMs = Date.now()) {
+  const now = nowMs;
   const out = [];
   const seen = new Set();
   const rx = /\{\{\s*活动列表[^\n|}]*([\s\S]*?)\}\}/g;
@@ -181,12 +227,11 @@ function parseHuijiActivityTemplates(wikitext) {
       if (eq <= 0) continue;
       fields[seg.slice(0, eq).trim().toLowerCase()] = cleanWikiVal(seg.slice(eq + 1));
     }
-    const startMs = parseBjtTime(fields.start, false);
-    const endMs = parseBjtTime(fields.end, true);
-    if (!startMs || !endMs || now < startMs || now > endMs || (endMs - startMs) > 180 * 86400000) continue;
+    const { startMs, endMs } = parseCrossYearRangeBjt(fields.start, fields.end, now);
+    if (!startMs || !endMs || now < startMs || now >= endMs || (endMs - startMs) > 180 * 86400000) continue;
     const name = fields.title || fields.page || fields.ph_text || fields.name || '';
     if (!name || !/[\u4e00-\u9fa5]/.test(name)) continue;
-    const key = `${name}_${endMs}`;
+    const key = `${name.replace(/\s+/g, '')}_${Math.round(endMs / 60000)}`;
     if (seen.has(key)) continue;
     seen.add(key);
     const comment = fields.comment || '';
@@ -201,6 +246,29 @@ function parseHuijiActivityTemplates(wikitext) {
       schedule: `${fmtBjt(startMs)} ~ ${fmtBjt(endMs)}`,
       sourceSite: '灰机中文 Wiki',
       url: `https://gbf.huijiwiki.com/wiki/${encodeURIComponent(pageTarget.replace(/\s+/g, '_'))}`
+    });
+  }
+  // 兼容首页新闻 / 活动时间范围行（如 12.28 17:00 ~ 01.07 20:59 [[活动名]]）
+  const lineRx = /(\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}日?(?:\s+\d{1,2}:\d{2})?|\d{1,2}[./月]\d{1,2}日?(?:\s+\d{1,2}:\d{2})?)\s*[~～\-—至]\s*(\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}日?(?:\s+\d{1,2}:\d{2})?|\d{1,2}[./月]\d{1,2}日?(?:\s+\d{1,2}:\d{2})?)[^\n]{0,80}?\[\[([^|\]]+)(?:\|([^\]]+))?\]\]/g;
+  while ((m = lineRx.exec(wikitext || ''))) {
+    const { startMs, endMs } = parseCrossYearRangeBjt(m[1], m[2], now);
+    if (!startMs || !endMs || now < startMs || now >= endMs || (endMs - startMs) > 180 * 86400000) continue;
+    const target = cleanWikiVal(m[3]);
+    const name = cleanWikiVal(m[4] || m[3]);
+    if (!name || !/[\u4e00-\u9fa5]/.test(name)) continue;
+    const key = `${name.replace(/\s+/g, '')}_${Math.round(endMs / 60000)}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      name: name.slice(0, 32),
+      comment: '',
+      kind: classifyZhEvent(name),
+      startMs,
+      endMs,
+      totalDays: Math.max(1, Math.round((endMs - startMs) / 86400000)),
+      schedule: `${fmtBjt(startMs)} ~ ${fmtBjt(endMs)}`,
+      sourceSite: '灰机中文 Wiki',
+      url: `https://gbf.huijiwiki.com/wiki/${encodeURIComponent(target.replace(/\s+/g, '_'))}`
     });
   }
   out.sort((a, b) => a.endMs - b.endMs);
@@ -225,25 +293,25 @@ function sanitizeWikiEvents(list) {
 
 function sanitizeLiveEvents(list) {
   const now = Date.now();
-  const byNorm = new Map();
+  const byKey = new Map();
   for (const ev of (Array.isArray(list) ? list : [])) {
     if (!ev || !ev.name) continue;
-    const normRoute = normalizeEventRoute(ev.route);
-    if (/^(?:gacha\/|campaign\/prebuiltset|shop\/|present|news\/)/i.test(normRoute)) continue;
-    if (ev.endMs && ev.endMs < now) continue;
-    const key = normRoute || `${ev.kind}_${ev.name}`;
-    const prev = byNorm.get(key);
-    if (!prev || (!prev.endMs && ev.endMs)) {
-      byNorm.set(key, {
+    const cleanRoute = normalizeEventRoute(ev.route);
+    if (isExcludedEventRoute(cleanRoute)) continue;
+    if (ev.endMs && ev.endMs <= now) continue;
+    const key = eventDedupeKey(cleanRoute) || `${ev.kind}_${ev.name}`;
+    const prev = byKey.get(key);
+    if (!prev || (!prev.endMs && ev.endMs) || (cleanRoute.length > (prev.route || '').length)) {
+      byKey.set(key, {
         ...prev,
         ...ev,
-        route: normRoute || ev.route,
+        route: cleanRoute || prev?.route || ev.route,
         startMs: ev.startMs || prev?.startMs || 0,
         endMs: ev.endMs || prev?.endMs || 0
       });
     }
   }
-  return Array.from(byNorm.values()).slice(0, 6);
+  return Array.from(byKey.values()).slice(0, 6);
 }
 
 // 单一数据源派生：仅由 inventory.materials 计算 rareStock（空库保持 null 显示 "--"，绝不伪造 0）
@@ -414,7 +482,7 @@ async function ensureInjectedOnGameTabs() {
     let alive = false;
     try {
       const pong = await chrome.tabs.sendMessage(tab.id, { type: 'PING' });
-      if (pong && pong.ver === '2.3.0') alive = true;
+      if (pong && pong.ver === '2.4.0') alive = true;
     } catch {}
     if (!alive) {
       try {
@@ -491,13 +559,13 @@ async function navigateGameTab(hashRoute) {
 
 async function autoSyncChineseWikiEvents() {
   const year = new Date().getFullYear();
-  const titles = [`活动/${year}`, '首页', `活动/${year + 1}`].join('|');
+  const titles = ['首页', 'Template:首页新闻', 'Template:首页/活动', `活动/${year}`, `活动/${year + 1}`].join('|');
   try {
     const apiUrl = `https://gbf.huijiwiki.com/api.php?action=query&titles=${encodeURIComponent(titles)}&prop=revisions&rvprop=content&rvslots=main&format=json&formatversion=2`;
     const resp = await fetch(apiUrl, { credentials: 'include', cache: 'no-store' });
     if (!resp.ok) {
       await updateLiveState(s => {
-        s.wikiEventsMeta.autoError = '灰机 Wiki 需过一次浏览器校验：点右上角「灰机活动表↗」打开一次即自动抓取精确剩余天数';
+        s.wikiEventsMeta.autoError = '灰机 Wiki 需过一次浏览器校验：点右上角「灰机首页」打开一次即自动抓取精确剩余天数';
         return s;
       });
       return { ok: false, blocked: true };
@@ -505,7 +573,7 @@ async function autoSyncChineseWikiEvents() {
     const text = await resp.text();
     if (!text.trim().startsWith('{')) {
       await updateLiveState(s => {
-        s.wikiEventsMeta.autoError = '灰机 Wiki 需过一次浏览器校验：点右上角「灰机活动表↗」打开一次即自动抓取精确剩余天数';
+        s.wikiEventsMeta.autoError = '灰机 Wiki 需过一次浏览器校验：点右上角「灰机首页」打开一次即自动抓取精确剩余天数';
         return s;
       });
       return { ok: false, blocked: true };
@@ -517,7 +585,7 @@ async function autoSyncChineseWikiEvents() {
       const nowStr = new Date().toLocaleString('zh-CN', { hour12: false }).slice(0, 16);
       await updateLiveState(s => {
         s.wikiEvents = events;
-        s.wikiEventsMeta = { syncedAt: nowStr, source: `https://gbf.huijiwiki.com/wiki/%E6%B4%BB%E5%8A%A8/${year}`, autoError: '' };
+        s.wikiEventsMeta = { syncedAt: nowStr, source: 'https://gbf.huijiwiki.com/wiki/%E9%A6%96%E9%A1%B5', autoError: '' };
         return s;
       });
       return { ok: true, count: events.length };
@@ -526,6 +594,15 @@ async function autoSyncChineseWikiEvents() {
   } catch {
     return { ok: false };
   }
+}
+
+function getLayoutWindowSize(layoutMode, chromeW = 16, chromeH = 38) {
+  const safeW = Math.max(8, Math.min(40, Number(chromeW) || 16));
+  const safeH = Math.max(24, Math.min(70, Number(chromeH) || 38));
+  if (layoutMode === 'ultra_tabs') {
+    return { width: 340 + safeW, height: 560 + safeH };
+  }
+  return { width: 368 + safeW, height: 600 + safeH };
 }
 
 async function openOrFocusPanel() {
@@ -537,11 +614,12 @@ async function openOrFocusPanel() {
     } catch { panelWindowId = null; }
   }
   const isMini = Boolean(settings.miniMode);
+  const fullSize = getLayoutWindowSize(settings.layoutMode);
   const win = await chrome.windows.create({
     url: chrome.runtime.getURL('panel/panel.html'),
     type: 'popup',
-    width: isMini ? 326 : 444,
-    height: isMini ? 114 : 760,
+    width: isMini ? 326 : fullSize.width,
+    height: isMini ? 114 : fullSize.height,
     focused: true
   });
   panelWindowId = win.id;
@@ -556,10 +634,11 @@ async function setMiniMode(mini, targetWindowId, chromeW = 16, chromeH = 38) {
   if (winId) {
     const safeW = Math.max(8, Math.min(40, Number(chromeW) || 16));
     const safeH = Math.max(24, Math.min(70, Number(chromeH) || 38));
+    const fullSize = getLayoutWindowSize(settings.layoutMode, safeW, safeH);
     try {
       await chrome.windows.update(
         winId,
-        mini ? { width: 310 + safeW, height: 74 + safeH } : { width: 428 + safeW, height: 720 + safeH }
+        mini ? { width: 310 + safeW, height: 74 + safeH } : fullSize
       );
     } catch {}
   }
@@ -639,7 +718,7 @@ function applyPassiveObserve(s, p) {
       s.syncProgress = {
         running: false,
         pct: 100,
-        step: `✓ ${verTag}实时库已同步：角色 ${cCnt}｜武器 ${bagW}包+${stashW}仓${wStashTag}｜召唤 ${bagS}包+${stashS}仓${sStashTag}｜素材 ${mCnt}${note}`
+        step: `${verTag}实时库已同步：角色 ${cCnt} ｜ 武器 ${bagW}包+${stashW}仓${wStashTag} ｜ 召唤 ${bagS}包+${stashS}仓${sStashTag} ｜ 素材 ${mCnt}${note}`
       };
     } else {
       s.syncProgress = p.syncProgress;
@@ -652,19 +731,34 @@ function applyPassiveObserve(s, p) {
     const pro = (s.dailyRaids || []).find(r => r.id === 'raid_pro');
     if (pro) pro.done = p.proRemainCount === 0 ? pro.target : 0;
   }
-  if (Array.isArray(p.liveEvents) && p.liveEvents.length > 0) {
-    s.hasLiveGameData = true;
-    const byRoute = new Map((s.liveEvents || []).map(e => [e.route, e]));
-    for (const ev of p.liveEvents) {
-      const prev = byRoute.get(ev.route) || {};
-      byRoute.set(ev.route, {
-        ...prev,
-        ...ev,
-        startMs: ev.startMs || prev.startMs || 0,
-        endMs: ev.endMs || prev.endMs || 0
+  if (Array.isArray(p.liveEvents)) {
+    if (p.replaceLiveEvents === true) {
+      s.hasLiveGameData = true;
+      const prevByKey = new Map((s.liveEvents || []).map(e => [eventDedupeKey(e.route), e]));
+      const nextList = p.liveEvents.map(ev => {
+        const prev = prevByKey.get(eventDedupeKey(ev.route));
+        return {
+          ...ev,
+          startMs: ev.startMs || prev?.startMs || 0,
+          endMs: ev.endMs || prev?.endMs || 0
+        };
       });
+      s.liveEvents = sanitizeLiveEvents(nextList);
+    } else if (p.liveEvents.length > 0) {
+      s.hasLiveGameData = true;
+      const byKey = new Map((s.liveEvents || []).map(e => [eventDedupeKey(e.route), e]));
+      for (const ev of p.liveEvents) {
+        const k = eventDedupeKey(ev.route);
+        const prev = byKey.get(k) || {};
+        byKey.set(k, {
+          ...prev,
+          ...ev,
+          startMs: ev.startMs || prev.startMs || 0,
+          endMs: ev.endMs || prev.endMs || 0
+        });
+      }
+      s.liveEvents = sanitizeLiveEvents(Array.from(byKey.values()));
     }
-    s.liveEvents = sanitizeLiveEvents(Array.from(byRoute.values()));
   }
   if (p.coopCompleted === true && s.tasks.coop_daily) {
     s.tasks.coop_daily.done = true;
@@ -839,6 +933,15 @@ if (typeof chrome !== 'undefined' && chrome.action) {
       }
       if (msg.type === 'UPDATE_SETTINGS') {
         const settings = await updateSettings(msg.patch || {});
+        if (msg.patch && typeof msg.patch.layoutMode === 'string' && !settings.miniMode) {
+          const winId = sender?.tab?.windowId || panelWindowId;
+          if (winId) {
+            try {
+              const sz = getLayoutWindowSize(settings.layoutMode, msg.chromeW, msg.chromeH);
+              await chrome.windows.update(winId, sz);
+            } catch {}
+          }
+        }
         sendResponse({ ok: true, settings });
         return;
       }
@@ -859,7 +962,7 @@ if (typeof chrome !== 'undefined' && chrome.action) {
       }
       if (msg.type === 'RUN_FULL_SYNC') {
         await updateLiveState(s => {
-          s.syncProgress = { running: true, pct: 2, step: '⏳ [v2.3.0] 正在唤醒游戏页面采集引擎（三通道直连）...' };
+          s.syncProgress = { running: true, pct: 2, step: '[v2.4.0] 正在唤醒游戏页面采集引擎（三通道直连）...' };
           return s;
         });
         const count = await broadcastToGameTabs({ type: 'RUN_FULL_SYNC' });

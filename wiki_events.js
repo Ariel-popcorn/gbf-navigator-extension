@@ -1,8 +1,9 @@
-// GBF 领航员 · 灰机中文 Wiki（gbf.huijiwiki.com）实时活动时间表读取器 v2.2.0
-// 彻底修复：
-//   1. 永远同时合并《活动/年份》+《首页》+ 全部首页活动子模板 + 页面倒计时 DOM（绝不因抓到 1 条就跳过其他活动！）
-//   2. 清洗 MediaWiki '''粗体''' / ''斜体'' 残留标记
-//   3. 绝不用空数组 [] 覆盖已保存的有效活动缓存（访问其他 Wiki 词条页时保持已有活动倒计时不丢失！）
+// GBF 领航员 · 灰机中文 Wiki（gbf.huijiwiki.com）实时活动时间表读取器 v2.4.0
+// 升级：
+//   1. 优先抓取《首页》+《Template:首页新闻》+《活动/年份》+ div.event-timer[data-start][data-end]
+//   2. 原生支持跨年无年份日期（如 12.28 17:00 ~ 01.07 20:59 自动推理跨年 year + 1）
+//   3. 严格过滤仅保留正在进行中的活动（startMs <= now < endMs）
+//   4. 清洗 MediaWiki 粗体/斜体标记，绝不用空数组覆盖有效缓存
 (() => {
   if (window.__GBF_NAV_WIKI_LOADED__) return;
   window.__GBF_NAV_WIKI_LOADED__ = true;
@@ -17,19 +18,47 @@
     if (/击灭|撃滅|讨灭|討滅/i.test(s)) return '刷取活动';
     if (/转世|沙盒|外传|外伝/i.test(s)) return '转世沙盒';
     if (/任务|训练|特别训练|天空/i.test(s)) return '任务活动';
-    if (/减半|半额|转盘|庆典|周年|免费|登录|迎新|年末|新年|夏活|抽卡/i.test(s)) return '减半庆典';
+    if (/减半|半额|转盘|庆典|周年|免费|登录|迎新|年末|新年|夏活|抽卡|掉落/i.test(s)) return '减半庆典';
     return '剧情活动';
   }
 
-  function parseBjtTime(str, isEnd) {
-    const m = String(str || '').trim().match(/(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?(?:[\sT]+(\d{1,2}):(\d{2}))?/);
-    if (!m) return 0;
-    const y = Number(m[1]);
-    const mo = Number(m[2]);
-    const d = Number(m[3]);
-    const hh = m[4] != null ? Number(m[4]) : (isEnd ? 23 : 0);
-    const mi = m[5] != null ? Number(m[5]) : (isEnd ? 59 : 0);
-    return Date.UTC(y, mo - 1, d, hh - 8, mi, 0);
+  function parseBjtTime(str, isEnd, refYear = new Date().getFullYear()) {
+    const s = String(str || '').trim();
+    const m = s.match(/(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?(?:[\sT]+(\d{1,2}):(\d{2}))?/);
+    if (m) {
+      const hh = m[4] != null ? Number(m[4]) : (isEnd ? 23 : 0);
+      const mi = m[5] != null ? Number(m[5]) : (isEnd ? 59 : 0);
+      return Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), hh - 8, mi, 0);
+    }
+    const ms = s.match(/^(\d{1,2})[-/.月](\d{1,2})日?(?:[\sT]+(\d{1,2}):(\d{2}))?$/);
+    if (ms) {
+      const hh = ms[3] != null ? Number(ms[3]) : (isEnd ? 23 : 0);
+      const mi = ms[4] != null ? Number(ms[4]) : (isEnd ? 59 : 0);
+      return Date.UTC(refYear, Number(ms[1]) - 1, Number(ms[2]), hh - 8, mi, 0);
+    }
+    return 0;
+  }
+
+  function parseCrossYearRange(startStr, endStr, nowMs = Date.now()) {
+    const refYear = new Date(nowMs + 8 * 3600000).getUTCFullYear();
+    let startMs = parseBjtTime(startStr, false, refYear);
+    let endMs = parseBjtTime(endStr, true, refYear);
+    if (!startMs || !endMs) return { startMs: 0, endMs: 0 };
+    const hasSY = /\d{4}/.test(String(startStr || ''));
+    const hasEY = /\d{4}/.test(String(endStr || ''));
+    if (endMs < startMs) {
+      if (!hasEY) endMs = parseBjtTime(endStr, true, refYear + 1);
+      else if (!hasSY) startMs = parseBjtTime(startStr, false, refYear - 1);
+    }
+    if (!hasSY && !hasEY && startMs > nowMs + 180 * 86400000) {
+      const pStart = parseBjtTime(startStr, false, refYear - 1);
+      const pEnd = endMs < startMs ? parseBjtTime(endStr, true, refYear) : parseBjtTime(endStr, true, refYear - 1);
+      if (pStart <= nowMs && nowMs < pEnd) {
+        startMs = pStart;
+        endMs = pEnd;
+      }
+    }
+    return { startMs, endMs };
   }
 
   function fmtBjt(ms) {
@@ -52,76 +81,91 @@
       .trim();
   }
 
+  function addEventIfActive(seenMap, { name, comment, startMs, endMs, url }, nowMs = Date.now()) {
+    if (!startMs || !endMs || nowMs < startMs || nowMs >= endMs) return;
+    if (endMs - startMs > 180 * 86400000) return;
+    const cleanName = cleanWikiVal(name);
+    if (!cleanName || !/[\u4e00-\u9fa5]/.test(cleanName)) return;
+    const cleanComment = cleanWikiVal(comment);
+    const key = `${cleanName.replace(/\s+/g, '')}_${Math.round(endMs / 60000)}`;
+    if (seenMap.has(key)) return;
+    seenMap.set(key, {
+      name: cleanName.slice(0, 32),
+      comment: cleanComment && cleanComment !== cleanName ? cleanComment.slice(0, 28) : '',
+      kind: classifyZhEvent(cleanName, cleanComment),
+      startMs,
+      endMs,
+      totalDays: Math.max(1, Math.round((endMs - startMs) / 86400000)),
+      schedule: `${fmtBjt(startMs)} ~ ${fmtBjt(endMs)}`,
+      sourceSite: '灰机中文 Wiki',
+      url: url || 'https://gbf.huijiwiki.com/wiki/%E9%A6%96%E9%A1%B5'
+    });
+  }
+
   function parseActivityTemplates(wikitext, seenMap) {
     const now = Date.now();
     const rx = /\{\{\s*活动列表[^\n|}]*([\s\S]*?)\}\}/g;
     let m;
     while ((m = rx.exec(wikitext || ''))) {
-      const body = m[1];
       const fields = {};
-      const lines = body.split(/\|(?![^\[]*\]\])/);
-      for (const seg of lines) {
+      for (const seg of m[1].split(/\|(?![^\[]*\]\])/)) {
         const eq = seg.indexOf('=');
         if (eq <= 0) continue;
         const k = seg.slice(0, eq).trim().toLowerCase();
         const v = cleanWikiVal(seg.slice(eq + 1));
         if (k) fields[k] = v;
       }
-      const startMs = parseBjtTime(fields.start, false);
-      const endMs = parseBjtTime(fields.end, true);
-      if (!startMs || !endMs) continue;
-      if (now < startMs || now > endMs) continue;
-      if (endMs - startMs > 180 * 86400000) continue;
-
+      const { startMs, endMs } = parseCrossYearRange(fields.start, fields.end, now);
       const rawName = fields.title || fields.page || fields.ph_text || fields.name || '';
-      if (!rawName || !/[\u4e00-\u9fa5]/.test(rawName)) continue;
-      const comment = fields.comment && fields.comment !== rawName ? fields.comment : '';
-      const key = `${rawName.replace(/\s+/g, '')}_${Math.round(endMs / 60000)}`;
-      if (seenMap.has(key)) continue;
-
       const pageTarget = fields.link || fields.page || fields.title || rawName;
-      seenMap.set(key, {
-        name: rawName.slice(0, 32),
-        comment: comment.slice(0, 28),
-        kind: classifyZhEvent(rawName, comment),
+      addEventIfActive(seenMap, {
+        name: rawName,
+        comment: fields.comment || '',
         startMs,
         endMs,
-        totalDays: Math.max(1, Math.round((endMs - startMs) / 86400000)),
-        schedule: `${fmtBjt(startMs)} ~ ${fmtBjt(endMs)}`,
-        sourceSite: '灰机中文 Wiki',
         url: `https://gbf.huijiwiki.com/wiki/${encodeURIComponent(pageTarget.replace(/\s+/g, '_'))}`
-      });
+      }, now);
+    }
+
+    // 兼容 Template:首页新闻 等无年份时间范围行
+    const lineRx = /(\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}日?(?:\s+\d{1,2}:\d{2})?|\d{1,2}[./月]\d{1,2}日?(?:\s+\d{1,2}:\d{2})?)\s*[~～\-—至]\s*(\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}日?(?:\s+\d{1,2}:\d{2})?|\d{1,2}[./月]\d{1,2}日?(?:\s+\d{1,2}:\d{2})?)[^\n]{0,80}?\[\[([^|\]]+)(?:\|([^\]]+))?\]\]/g;
+    while ((m = lineRx.exec(wikitext || ''))) {
+      const { startMs, endMs } = parseCrossYearRange(m[1], m[2], now);
+      const target = cleanWikiVal(m[3]);
+      const name = cleanWikiVal(m[4] || m[3]);
+      addEventIfActive(seenMap, {
+        name,
+        comment: '',
+        startMs,
+        endMs,
+        url: `https://gbf.huijiwiki.com/wiki/${encodeURIComponent(target.replace(/\s+/g, '_'))}`
+      }, now);
     }
   }
 
   function parseRenderedDomFallback(seenMap) {
     const now = Date.now();
-    const nodes = document.querySelectorAll('[data-end], [data-endtime], [data-start], .event-card, .activity-item, .huiji-countdown');
+    const nodes = document.querySelectorAll('div.event-timer[data-start][data-end], [data-end], [data-endtime], .event-card, .activity-item, .huiji-countdown');
     for (const el of nodes) {
       const startAttr = el.getAttribute('data-start') || el.getAttribute('data-starttime') || '';
       const endAttr = el.getAttribute('data-end') || el.getAttribute('data-endtime') || '';
-      const startMs = parseBjtTime(startAttr, false) || (now - 3600000);
-      const endMs = parseBjtTime(endAttr, true);
-      if (!endMs || now < startMs || now > endMs || (endMs - startMs) > 180 * 86400000) continue;
-
+      if (!endAttr) continue;
+      const range = startAttr
+        ? parseCrossYearRange(startAttr, endAttr, now)
+        : { startMs: now - 3600000, endMs: parseBjtTime(endAttr, true) };
       const container = el.closest('div, li, tr, section') || el;
       const a = container.querySelector('a[href*="/wiki/"]');
       const img = container.querySelector('img[alt]');
-      const title = cleanWikiVal(a?.getAttribute('title') || a?.textContent || img?.getAttribute('alt') || '');
-      if (!title || !/[\u4e00-\u9fa5]/.test(title)) continue;
-      const key = `${title.replace(/\s+/g, '')}_${Math.round(endMs / 60000)}`;
-      if (seenMap.has(key)) continue;
-      seenMap.set(key, {
-        name: title.slice(0, 32),
+      const title = cleanWikiVal(
+        el.getAttribute('data-title') || a?.getAttribute('title') || a?.textContent || img?.getAttribute('alt') || ''
+      );
+      addEventIfActive(seenMap, {
+        name: title,
         comment: '',
-        kind: classifyZhEvent(title, ''),
-        startMs,
-        endMs,
-        totalDays: Math.max(1, Math.round((endMs - startMs) / 86400000)),
-        schedule: `${fmtBjt(startMs)} ~ ${fmtBjt(endMs)}`,
-        sourceSite: '灰机中文 Wiki',
+        startMs: range.startMs,
+        endMs: range.endMs,
         url: a ? new URL(a.getAttribute('href'), location.origin).href : location.href
-      });
+      }, now);
     }
   }
 
@@ -143,14 +187,12 @@
     const year = new Date().getFullYear();
     const seenMap = new Map();
 
-    // 永远同时拉取 活动/年份 + 首页 + 常见首页活动子模板，彻底解决“抓到 1 条就跳过其他活动”的 Bug！
-    const baseTitles = [`活动/${year}`, '首页', 'Template:首页/活动', 'Template:首页/近期活动', `活动/${year + 1}`];
+    const baseTitles = ['首页', 'Template:首页新闻', 'Template:首页/活动', 'Template:首页/近期活动', `活动/${year}`, `活动/${year + 1}`];
     const wt1 = await fetchWikitextPages(baseTitles);
     parseActivityTemplates(wt1, seenMap);
 
-    // 无论 wt1 抓到几条，只要首页引用了其他活动子模板，全部一并拉取合并！
     if (wt1) {
-      const transcludes = [...wt1.matchAll(/\{\{\s*([^|}#:\n]*(?:活动|日程|Schedule|Event)[^|}#:\n]*)\s*(?:\||\}\})/gi)]
+      const transcludes = [...wt1.matchAll(/\{\{\s*([^|}#:\n]*(?:活动|日程|新闻|Schedule|Event)[^|}#:\n]*)\s*(?:\||\}\})/gi)]
         .map(x => x[1].trim())
         .filter(t => !/^活动列表/.test(t));
       if (transcludes.length > 0) {
@@ -160,17 +202,15 @@
       }
     }
 
-    // 同时合并页面已渲染 DOM 中的倒计时节点
     parseRenderedDomFallback(seenMap);
 
     const events = Array.from(seenMap.values()).sort((a, b) => a.endMs - b.endMs);
-    // 关键保护：如果本次访问的非活动页未解析出活动，绝不发空数组清空旧缓存！
     if (events.length === 0) return;
 
     chrome.runtime.sendMessage({
       type: 'SAVE_WIKI_EVENTS',
       events,
-      source: `https://gbf.huijiwiki.com/wiki/%E6%B4%BB%E5%8A%A8/${year}`,
+      source: 'https://gbf.huijiwiki.com/wiki/%E9%A6%96%E9%A1%B5',
       syncedAt: new Date().toLocaleString('zh-CN', { hour12: false }).slice(0, 16)
     }).catch(() => {});
   }

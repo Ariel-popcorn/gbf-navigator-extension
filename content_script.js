@@ -27,7 +27,7 @@
   function injectPassiveEngine() {
     try {
       const s = document.createElement('script');
-      s.src = chrome.runtime.getURL('inject_passive.js') + '?v=2.3.0';
+      s.src = chrome.runtime.getURL('inject_passive.js') + '?v=2.4.0';
       s.onload = () => s.remove();
       (document.head || document.documentElement).appendChild(s);
     } catch {}
@@ -396,20 +396,20 @@
     const found = [];
     const seen = new Set();
     document.querySelectorAll('[data-href*="event/"], .btn-event-banner, .btn-mission-banner').forEach(el => {
-      const rawHref = (el.getAttribute('data-href') || '').replace(/^#\/?/, '').replace(/\/+$/, '');
-      const mEv = rawHref.match(/^(event\/[^/]+)/i);
-      const mSky = rawHref.match(/^(skyscope_campaign\/[^/]+)/i);
-      const href = mEv ? mEv[1].toLowerCase() : (mSky ? mSky[1].toLowerCase() : rawHref);
-      if (!href || seen.has(href) || /^(?:gacha\/|campaign\/prebuiltset|shop\/|present|news\/)/i.test(href)) return;
-      seen.add(href);
+      const fullHref = (el.getAttribute('data-href') || '').replace(/^#\/?/, '').replace(/\/+$/, '').trim();
+      const mEv = fullHref.match(/^(event\/[^/]+)/i);
+      const mSky = fullHref.match(/^(skyscope_campaign\/[^/]+)/i);
+      const dedupeKey = mEv ? mEv[1].toLowerCase() : (mSky ? mSky[1].toLowerCase() : fullHref.toLowerCase());
+      if (!fullHref || seen.has(dedupeKey) || /^(?:gacha\/|campaign\/prebuiltset|shop\/|present|news\/|mypage|archive\/|sidestory)/i.test(fullHref)) return;
+      seen.add(dedupeKey);
       const img = el.querySelector('img');
       const alt = (img?.getAttribute('alt') || el.getAttribute('title') || el.textContent || '').replace(/\s+/g, ' ').trim();
       const rawTxt = (el.textContent || '').replace(/\s+/g, ' ').trim();
-      const kind = classifyDomEvent(href, alt);
+      const kind = classifyDomEvent(fullHref, alt);
       found.push({
-        name: localizeDomBannerTitle(href, alt, kind),
+        name: localizeDomBannerTitle(fullHref, alt, kind),
         kind,
-        route: href,
+        route: fullHref,
         endMs: parseDomRemainToEndMs(`${alt} ${rawTxt}`)
       });
     });
@@ -472,7 +472,7 @@
 
     chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (msg.type === 'PING') {
-        sendResponse({ ok: true, url: location.href, ver: '2.3.0' });
+        sendResponse({ ok: true, url: location.href, ver: '2.4.0' });
         return true;
       }
       if (msg.type === 'SETTINGS_UPDATED' && msg.settings) {
